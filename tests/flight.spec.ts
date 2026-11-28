@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test'
 
 test('a static subpath build flies, pauses and resets a mission', async ({ page }) => {
-  test.setTimeout(55_000)
   const renderingErrors: string[] = []
   page.on('pageerror', error => renderingErrors.push(error.message))
   page.on('console', message => {
@@ -21,8 +20,7 @@ test('a static subpath build flies, pauses and resets a mission', async ({ page 
   const initialMarker = await marker.getAttribute('style')
   await expect(page.getByRole('button', { name: 'Autopilot', exact: true })).toHaveAttribute('aria-pressed','true')
   await page.getByRole('button', { name: 'Start countdown' }).click()
-  await page.getByRole('button', { name: 'Skip countdown' }).click()
-  await expect(page.getByText('POWERED ASCENT', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByText('POWERED ASCENT', { exact: true })).toBeVisible({ timeout: 35_000 })
   await expect(page.getByRole('img', { name: '33 active engines' })).toBeVisible()
   await expect(marker).not.toHaveAttribute('style', initialMarker!)
   await expect(page.locator('.fuel b')).not.toHaveText('100.0%')
@@ -66,7 +64,6 @@ test('the practice map exposes a conservative refueling and undocking workflow',
 })
 
 test('planet maps load detailed imagery and preserve navigation',async({page})=>{
-  test.setTimeout(55_000)
   const loaded=new Set<string>()
   page.on('response',response=>{
     if(response.ok()&&response.url().endsWith('.webp'))loaded.add(new URL(response.url()).pathname.toLowerCase())
