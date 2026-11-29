@@ -647,12 +647,15 @@ export function createScene(canvas: HTMLCanvasElement) {
   const jetMaterial=new T.MeshBasicMaterial({color:0xc4e5ec,transparent:true,opacity:0,depthWrite:false})
   for(let outlet=0;outlet<8;outlet++){
     const angle=outlet*Math.PI/4
-    const points=Array.from({length:13},(_,i)=>{
-      const t=i/12
-      const radius=3.6+18*t
-      return new T.Vector3(Math.cos(angle)*radius,.7+15*t-12*t*t,Math.sin(angle)*radius)
-    })
-    waterJets.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points),16,.27,5,false),jetMaterial))
+    for(const fan of [-1,0,1]){
+      const points=Array.from({length:13},(_,i)=>{
+        const t=i/12
+        const radius=3.6+(18-Math.abs(fan)*2)*t
+        const direction=angle+fan*.14*t
+        return new T.Vector3(Math.cos(direction)*radius,.7+15*t-13*t*t,Math.sin(direction)*radius)
+      })
+      waterJets.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points),12,.19,5,false),jetMaterial))
+    }
   }
   scene.add(waterJets)
   const droplet=waterDropletTexture()
@@ -899,7 +902,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     if(waterJets.visible){
       waterJets.position.copy(padPosition)
       waterJets.scale.set(.70+.30*spray,spray, .70+.30*spray)
-      jetMaterial.opacity=spray*(.46-.24*impingement)
+      jetMaterial.opacity=spray*(.68-.43*impingement)
     }
     delugeGlow.visible=impingement>.005
     delugeGlow.position.copy(padPosition).add(effectPosition.set(1.5,4,1.8))
@@ -908,12 +911,12 @@ export function createScene(canvas: HTMLCanvasElement) {
     delugeLight.position.copy(delugeGlow.position)
     delugeLight.intensity=impingement*6900
     if(steamVolume){
-      const amount=padScene?smooth(-6.8,-2.6,prep.t)*(1-smooth(9,29,prep.t)):0
+      const amount=padScene?smooth(-7.8,-5.3,prep.t)*(1-smooth(19,51,prep.t)):0
       steamVolume.visible=amount>.012
       steamVolume.position.copy(padPosition)
       const uniforms=steamVolume.material.uniforms
       uniforms.time.value=prep.t
-      uniforms.amount.value=amount*(.045+.955*smooth(-1.65,2.4,prep.t))
+      uniforms.amount.value=amount*(.34+.66*smooth(-1.65,2.4,prep.t))
       uniforms.heat.value=impingement
       uniforms.samples.value=level==='Low'?14:level==='Medium'?21:28
       uniforms.sun.value.copy(sunVector)
@@ -954,12 +957,12 @@ export function createScene(canvas: HTMLCanvasElement) {
         sprite.visible=pressure>.02
         if(!sprite.visible)continue
         // Fixed outlets keep each fan anchored as individual droplets cycle.
-        const angle=(seed%8)*Math.PI/4+(random(9)-.5)*(.10+.18*age)
+        const angle=(seed%8)*Math.PI/4+(random(9)-.5)*(.16+.38*age)
         const distance=3.6+(13+random(9)*14)*seconds*Math.sqrt(pressure)
         const height=.7+(12+random(3)*6)*seconds*Math.sqrt(pressure)-10.8*seconds*seconds
         if(height<0){sprite.visible=false;continue}
         sprite.position.copy(padPosition).add(effectPosition.set(Math.cos(angle)*distance,height,Math.sin(angle)*distance))
-        sprite.scale.set(.28+age*.9,2.6-age*1.3,1)
+        sprite.scale.set(.32+age*1.55,2.8-age*1.5,1)
         sprite.material.rotation=-Math.cos(angle)*(age*.85+.24)
         sprite.material.color.set('#d4efff')
         sprite.material.opacity=pressure*.63*(1-smooth(.55,1,age))
@@ -969,29 +972,29 @@ export function createScene(canvas: HTMLCanvasElement) {
         if(!sprite.visible)continue
         const p=(fxTime*(.47+random(4)*.055)+seed*.618034)%1
         const level=[33,55,68,86,101][seed%5]
-        const side=seed%5<=2?1:-1
+        const side=seed%5===0?1:-1
         const stream=4.0+random(6)*.55
-        effectPosition.set(side*(stream+6.4*p)+p*p*13.4,level-8.4*p-17*p*p,2.9+random(5)*1.1+p*(3.6+random(3)*6))
+        effectPosition.set(side*stream-7*p-18*p*p,level-12*p-22*p*p,2.9+random(5)*1.1+p*(3.6+random(3)*6))
         if(prep.t>=0)sprite.position.copy(effectPosition.applyQuaternion(stack.quaternion))
         else sprite.position.copy(padPosition).add(effectPosition.setY(effectPosition.y+16))
-        const size=3.8+p*(10+random(9)*10)
-        sprite.scale.set(size*(.52+.58*p),size*(1.10+random(12)*.45),1)
+        const size=2.7+p*(16+random(9)*14)
+        sprite.scale.set(size*(.54+.75*p),size*(1.10+random(12)*.45),1)
         sprite.material.rotation=(random(14)-.5)*.74
         sprite.material.color.set('#f2f8ff')
         sprite.material.opacity=power*(seed%3===0?.63:.86)*smooth(0,.09,p)*(1-smooth(.58,1,p))
       }else{
         // Evaluate spray and exhaust at the time each parcel left the deflector.
-        const lifetime=11+random(4)*13
+        const lifetime=18+random(4)*19
         const age=((time/lifetime)%1)**1.48
         const seconds=age*lifetime
         const birth=prep.t-seconds
         const pressure=padScene?sprayPressure(birth):0
         const impact=flight.ignitionTime>0?(1-smooth(5,12,birth))*smooth(-1.68,-.36,birth):0
-        const vapor=pressure*(.08+impact*.92)
+        const vapor=pressure*(.19+impact*.81)
         sprite.visible=vapor>.013
         if(!sprite.visible)continue
         const speed=(5.3+random(12)*13.8)*(1+impact*1.63)
-        const radius=3.5+speed*seconds/(1+.14*seconds)
+        const radius=3.5+speed*seconds/(1+.085*seconds)
         const channel=seed%3===0?2.55:-.59
         const angle=channel+(random(2)-.5)*(1.25+age*1.59)
         const lift=(.70+random(7)*1.9)*(1+impact*3.0)*seconds/(1+.085*seconds)
@@ -999,7 +1002,7 @@ export function createScene(canvas: HTMLCanvasElement) {
         sprite.position.copy(padPosition).add(effectPosition.set(
           Math.cos(angle)*radius+seconds*1.3,2.0+lift,Math.sin(angle)*radius+turbulence,
         ))
-        const size=6.4+(1.8+random(10)*1.55)*seconds*(1+impact*.83)
+        const size=8.0+(2.8+random(10)*2.0)*seconds*(1+impact*.83)
         sprite.scale.set(size*(1.01+age*.62),size*(.66+random(7)*.73),1)
         sprite.material.rotation=random(11)*6.28+age*.43
         const hot=(1-smooth(9,61,radius))*impact*(1-smooth(6,13,prep.t))
@@ -1080,7 +1083,12 @@ export function createScene(canvas: HTMLCanvasElement) {
     camera.position.copy(viewAim).add(viewOffset)
     camera.position.y=Math.max(-physicalHeight+2,camera.position.y)
     camera.lookAt(viewAim)
-    if(steamVolume?.visible)steamVolume.material.uniforms.eye.value.copy(camera.position).sub(padPosition)
+    if(steamVolume?.visible){
+      const eye=steamVolume.material.uniforms.eye.value.copy(camera.position).sub(padPosition)
+      const inside=eye.x>-430&&eye.x<570&&eye.y>0&&eye.y<250&&Math.abs(eye.z)<360
+      steamVolume.material.side=inside?T.BackSide:T.FrontSide
+      steamVolume.material.depthTest=!inside
+    }
     if(shock>.015){
       camera.updateMatrixWorld()
       const screenFlow=effectPosition.copy(slipFactor).transformDirection(camera.matrixWorldInverse)
