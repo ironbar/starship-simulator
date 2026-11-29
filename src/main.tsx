@@ -86,7 +86,7 @@ function FlightDeck() {
   const [showFleet,setShowFleet]=useState(false)
   const [message,setMessage]=useState('')
   const [volume,setVolume]=useState(.45)
-  const [sound,setSound]=useState(false)
+  const [sound,setSound]=useState(true)
   const audio=useRef<ReturnType<typeof createAudio> | null>(null)
   const [quality, setQuality] = useState<Quality>('Auto')
   const [autoQuality,setAutoQuality]=useState<QualityLevel>('High')
@@ -269,12 +269,27 @@ function FlightDeck() {
     switchCraft(craft.id)
   }
   function toggleSound(){
-    try {
-      if(!audio.current)audio.current=createAudio()
-      void audio.current.resume()
-      setSound(value=>!value)
-    }catch{notify('Audio is unavailable in this browser.')}
+    setSound(value=>!value)
   }
+
+  useEffect(() => {
+    // Browsers allow audio to start in response to a click or a key press.
+    const unlockAudio=()=>{
+      if(audio.current)return
+      try {
+        audio.current=createAudio()
+        void audio.current.resume().catch(()=>notify('Audio is unavailable in this browser.'))
+      }catch{notify('Audio is unavailable in this browser.')}
+      window.removeEventListener('click',unlockAudio)
+      window.removeEventListener('keydown',unlockAudio)
+    }
+    window.addEventListener('click',unlockAudio)
+    window.addEventListener('keydown',unlockAudio)
+    return ()=>{
+      window.removeEventListener('click',unlockAudio)
+      window.removeEventListener('keydown',unlockAudio)
+    }
+  }, [])
 
   useEffect(() => {
     try {
@@ -336,7 +351,12 @@ function FlightDeck() {
       frameId = requestAnimationFrame(frame)
     }
     frameId = requestAnimationFrame(frame)
-    return () => { cancelAnimationFrame(frameId); renderer.current?.dispose();void audio.current?.close() }
+    return () => {
+      cancelAnimationFrame(frameId)
+      renderer.current?.dispose()
+      void audio.current?.close()
+      audio.current=null
+    }
   }, [])
 
   useEffect(() => {

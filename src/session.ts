@@ -820,7 +820,11 @@ function fly(session:Session,craft:Craft,dt:number) {
   craft.aeroDeflection=order.lift?clamp(dot(order.lift,f.up)/5+dot(order.lift,unit(f.horizontal))/5,-1,1):clamp(dot(order.target,unit(f.horizontal))*1.4,-1,1)
   const cfg=configFor(craft)
   const alignment=dot(craft.forward,order.target)
-  const autoThrottle=alignment > (craft.burn ? .9997 : (recovering&&height<650||order.phase==='Landing flip'||order.phase==='Final descent') ? .88 : .975) ? order.throttle : order.phase==='Separation flip'?order.throttle:0
+  // Starship starts its pitch maneuver under power as it clears the booster.
+  const poweredStagingTurn=order.phase==='Separation flip'||(order.phase==='Ship ascent'&&elapsedSinceRelease<12)
+  const terminalApproach=(recovering&&height<650)||order.phase==='Landing flip'||order.phase==='Final descent'
+  const requiredAlignment=craft.burn ? .9997 : terminalApproach ? .88 : .975
+  const autoThrottle=poweredStagingTurn||alignment>requiredAlignment?order.throttle:0
   const command=separationClearance?order.throttle:automatic?autoThrottle:craft.command.throttle
   const engines=automatic||separationClearance?order.engines:Math.min(cfg.engines,craft.manualEngines??order.engines)
   const available=engines*cfg.engineThrust

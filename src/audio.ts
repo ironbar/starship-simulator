@@ -3,6 +3,7 @@ import type { Craft } from './session'
 export function createAudio() {
   const audio=new AudioContext()
   const volume=audio.createGain()
+  volume.gain.value=0
   const filter=audio.createBiquadFilter()
   filter.type='lowpass'
   filter.frequency.value=230

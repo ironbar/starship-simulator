@@ -360,7 +360,7 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
 
   }
 
-  function effect(points:T.Sprite[],stack:T.Group,power:number,width:number,height:number,camera:T.PerspectiveCamera,profile:ReturnType<typeof plumeProfile>,clock:number) {
+  function drawPlume(stack:T.Group,power:number,width:number,height:number,camera:T.PerspectiveCamera,profile:ReturnType<typeof plumeProfile>,clock:number) {
     if(power>0){
       const base=rotation.copy(stack.position).applyMatrix4(viewProjection)
       const originX=(base.x*.5+.5)*width,originY=(.5-base.y*.5)*height
@@ -414,6 +414,9 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
         ctx.restore()
       }
     }
+  }
+
+  function drawSprites(points:T.Sprite[],width:number,height:number,camera:T.PerspectiveCamera){
     const projected=points.filter(sprite=>sprite.visible).map(sprite=>({sprite,z:vertex.copy(sprite.position).applyMatrix4(viewProjection).z})).sort((a,b)=>b.z-a.z)
     const factor=height/(2*Math.tan(T.MathUtils.degToRad(camera.fov*.5)))
     for(const {sprite,z} of projected) {
@@ -448,11 +451,10 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
     backdropChanged() { return imageDirty },
     setPixelRatio(value:number) { pixelRatio = Math.min(value, 1.25) },
     setSize(width:number,height:number) { canvas.width=Math.floor(width*pixelRatio); canvas.height=Math.floor(height*pixelRatio) },
-    render(camera:T.PerspectiveCamera, pad:T.Group, stack:T.Group, ship:T.Group, smoke:T.Sprite[], power:number, planet:PlanetFrame,profile:ReturnType<typeof plumeProfile>,terrain:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>[],companions:T.Group[],quality:QualityLevel,clock:number) {
+    render(camera:T.PerspectiveCamera, pad:T.Group, smoke:T.Sprite[], planet:PlanetFrame,terrain:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>[],plumes:{stage:T.Group;power:number;profile:ReturnType<typeof plumeProfile>}[],quality:QualityLevel,clock:number) {
       const width=canvas.width, height=canvas.height
       camera.updateMatrixWorld()
       pad.updateMatrixWorld(true)
-      stack.updateMatrixWorld(true)
       viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
       background(width,height,camera,planet,quality)
       imageDirty = false
@@ -462,8 +464,7 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
       }
       for(const tile of terrain){tile.updateMatrixWorld(true);transform(tile,width,height)}
       if(pad.visible) pad.traverseVisible(collect)
-      ship.traverseVisible(collect)
-      for(const companion of companions){companion.updateMatrixWorld(true);companion.traverseVisible(collect)}
+      for(const {stage} of plumes){stage.updateMatrixWorld(true);stage.traverseVisible(collect)}
       stacks.sort((a,b)=>b.z-a.z)
       for(const fragment of stacks) {
         const [a,b,c]=fragment.offsets
@@ -479,7 +480,8 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
         ctx.fill()
         if(fragment.photo&&fragment.uv)drawPhoto(fragment.photo,fragment.uv,p[a],p[a+1],p[b],p[b+1],p[c],p[c+1])
       }
-      effect(smoke,stack,power,width,height,camera,profile,clock)
+      for(const {stage,power,profile} of plumes)drawPlume(stage,power,width,height,camera,profile,clock)
+      drawSprites(smoke,width,height,camera)
     },
   }
 }

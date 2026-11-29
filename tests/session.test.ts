@@ -72,12 +72,15 @@ test('nominal mission hot stages, catches Super Heavy, and inserts Starship with
   assert.ok(ship.throttle>0,'the upper stage must remain lit after release')
   assert.ok(dot(ship.forward,booster.forward)>.999)
 
+  const releasedAt=session.clock
   let boostbackIgnition:number|undefined
   let landingIgnition:number|undefined
   let peakBoostbackEngines=0
   let lastApproachHeight=Infinity
   while(session.clock<560&&(ship.status!=='orbit'||booster.status!=='caught')){
     advance(session,1/60)
+    if(session.clock-releasedAt<8)assert.equal(ship.engineCount,6,'Starship must stay lit as it pitches away')
+    if(session.clock-releasedAt<1.25)assert.equal(booster.engineCount,3,'Super Heavy must remain lit through release and the initial flip')
     if(booster.phase==='Boostback'&&booster.engineCount>0){
       boostbackIgnition??=booster.flightTime
       peakBoostbackEngines=Math.max(peakBoostbackEngines,booster.engineCount)

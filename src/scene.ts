@@ -202,15 +202,19 @@ function makePad(recovery=false) {
 type AeroSurface={pivot:T.Group;axis:T.Vector3;side:number;forward:boolean;grid:boolean}
 
 function animateSurfaces(surfaces:AeroSurface[],craft:Craft,airAngle:number){
-  const pressure=smooth(200,5200,craft.q)
+  const pressure=smooth(80,3000,craft.q)
   const command=craft.config.mode==='Autopilot'?airAngle:craft.command.yaw
-  const pitch=craft.config.mode==='Autopilot'?(craft.aeroDeflection??0):craft.command.pitch
+  const automatic=craft.config.mode==='Autopilot'
+  const pitch=automatic?(craft.aeroDeflection??0):craft.command.pitch
+  const attitudeError=automatic?norm(cross(craft.forward,craft.guidance)):0
+  const roll=automatic?T.MathUtils.clamp(-craft.roll*2,-1,1):craft.command.roll
+  const gridAuthority=craft.kind==='booster'&&craft.status==='flight'?pressure:0
   const belly=craft.phase==='Atmospheric entry'||craft.phase==='Belly flop'?1:
     craft.phase==='Landing flip'?1-smooth(.08,.91,Math.abs(dot(craft.forward,unit(craft.position)))):0
   for(const {pivot,axis,side,forward,grid} of surfaces){
     const oscillation=Math.sin(craft.elapsed*(grid?2.2:1.45)+side+(forward?1.2:0))
-    const turn=grid?pressure*(command*.34+pitch*.22*side+oscillation*.06):
-      belly*.42*side+pressure*(side*pitch*(forward?.30:-.34)+command*.30+oscillation*(belly?.075:.018))
+    const turn=grid?gridAuthority*(command*.44*side+(forward?1:-1)*pitch*.35+roll*.34+attitudeError*.16+oscillation*.14):
+      belly*side*(forward?.48:.62)+pressure*(side*pitch*(forward?.41:-.42)+command*.30+roll*.38+oscillation*(belly?.14:.018))
     pivot.quaternion.setFromAxisAngle(axis,T.MathUtils.clamp(turn,-.85,.85))
   }
 }
@@ -221,7 +225,8 @@ function rigImportedSurfaces(model:T.Object3D,kind:'booster'|'ship'):AeroSurface
     const pivot=new T.Group()
     pivot.position.copy(point)
     for(const number of numbers){
-      const part=model.children.find(child=>child.name.startsWith('Object_'+number+'.'))
+      // GLTFLoader sanitizes node names for animation bindings.
+      const part=model.children.find(child=>child.userData.name?.startsWith('Object_'+number+'.'))
       if(!part)continue
       pivot.add(part)
       part.position.sub(point)
@@ -609,8 +614,8 @@ export function createScene(canvas: HTMLCanvasElement) {
     new URL('./assets/starship-hulls.glb',import.meta.url).href
   new GLTFLoader().load(modelUrl,asset=>{
     if(disposed){disposeModel(asset.scene);return}
-    const ship=asset.scene.getObjectByName('Ship')??asset.scene.getObjectByName('Ship.001')
-    const booster=asset.scene.getObjectByName('Booster')??asset.scene.getObjectByName('Booster.001')
+    const ship=asset.scene.getObjectByName('Ship')??asset.scene.getObjectByName('Ship001')
+    const booster=asset.scene.getObjectByName('Booster')??asset.scene.getObjectByName('Booster001')
     if(!ship||!booster){disposeModel(asset.scene);return}
     detailedAsset=asset.scene
     ship.add(shipHullLiner(Boolean(fallback)))
@@ -846,7 +851,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     const recoverable=flight.kind==='ship'&&viewingShipTower?flight:
       companion?.kind==='ship'&&(companion.catchTower==='ship'||companion.goal?.type==='land'&&companion.goal.tower)?companion:undefined
     closeArms(recoveryTower.arms,recoverable,shipCatchHeight)
-    const airAngle=(craft:Craft)=>dot(craft.guidance,cross(craft.forward,unit(craft.position)))*3
+    const airAngle=(craft:Craft)=>dot(craft.guidance,unit(cross(craft.forward,unit(craft.position))))*3
     animateSurfaces(fleets[flight.kind].surfaces,flight,airAngle(flight))
     for(const [kind,other] of Object.entries(otherStages)) {
       const show=companion&&companion.kind===kind&&companion.primary===flight.primary&&norm(minus(companion.position,flight.position))<1900
@@ -857,9 +862,6 @@ export function createScene(canvas: HTMLCanvasElement) {
         other.stack.rotateY(companion.roll)
         poseLunarShip(other,companion)
         animateSurfaces(other.surfaces,companion,airAngle(companion))
-        other.flame.visible=companion.throttle>0
-        other.flameMaterial.uniforms.clock.value=flight.elapsed
-        other.flameMaterial.uniforms.power.value=companion.throttle
       }
     }
 
@@ -1078,11 +1080,14 @@ export function createScene(canvas: HTMLCanvasElement) {
       offset.copy(attachment.sub(gaze))
     } else {
       gaze.add(new T.Vector3(0,bodyHeight*.48,0).applyQuaternion(stack.quaternion))
-      if(view==='Staging'&&companion){
-        const relative=toLocal(minus(companion.position,flight.position))
-        if(relative.length()<560)gaze.addScaledVector(relative,.42)
-      }
       offset.set(44+bodyHeight*.38,8+bodyHeight*.13+smooth(35_000,140_000,physicalHeight)*33+(backdrop.lunarSurface?32:0),105+bodyHeight*.48)
+      if(view==='Staging'){
+        offset.multiplyScalar(1.28)
+        if(companion){
+          const relative=toLocal(minus(companion.position,flight.position))
+          gaze.addScaledVector(relative,.42*(1-smooth(320,560,relative.length())))
+        }
+      }
     }
     const spherical=new T.Spherical().setFromVector3(offset)
     spherical.theta+=theta
@@ -1120,6 +1125,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     if(trajectory)drawTrajectory(trajectory,flight,camera,frame)
     const aimPlume=(stage:ReturnType<typeof makeVehicle>,craft:Craft,meters:number)=>{
       const power=craft.throttle
+      stage.flame.visible=power>0
       const profile=plumeProfile(meters,craft.engineCount,power,craft.kind==='ship')
       const upFraction=dot(unit(craft.position),craft.forward)
       const groundGap=meters+(craft.kind==='stack'&&launchSite?16:0)
@@ -1139,12 +1145,16 @@ export function createScene(canvas: HTMLCanvasElement) {
       return profile
     }
     const exhaust=aimPlume(fleets[flight.kind],flight,physicalHeight)
-    if(companion&&companion.kind!=='stack'&&otherStages[companion.kind].stack.visible)
-      aimPlume(otherStages[companion.kind],companion,norm(companion.position)-primary.radius)
+    const plumes=[{stage:stack,power,profile:exhaust}]
+    if(companion&&companion.kind!=='stack'&&otherStages[companion.kind].stack.visible){
+      const stage=otherStages[companion.kind]
+      const profile=aimPlume(stage,companion,norm(companion.position)-primary.radius)
+      plumes.push({stage:stage.stack,power:companion.throttle,profile})
+    }
     const renderStart=performance.now()
     if(renderer)planet.update(camera,backdrop)
     if (renderer) renderer.render(scene,camera)
-    else fallback?.render(camera,pad,stack,stack,[...smokeSprites,...plasma,delugeGlow,...stagingExhaust],power,backdrop,exhaust,visibleTerrain,Object.values(otherStages).filter(s=>s.stack.visible).map(s=>s.stack),level,fxTime)
+    else fallback?.render(camera,pad,[...smokeSprites,...plasma,delugeGlow,...stagingExhaust],backdrop,visibleTerrain,plumes,level,fxTime)
     if(quality==='Auto')reportedQuality=level
     if(quality==='Auto'&&dt>0){
       // Sample the previous frame on WebGL and the CPU draw cost in the software renderer.
