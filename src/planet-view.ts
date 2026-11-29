@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { bodyImage, globalTileSlots, regionalEarthTiles, terrainCoverage, sceneImage, type EarthTile, type SceneImage } from './earth-image'
+import { bodyImage, globalTileSlots, surfaceImagery, terrainCoverage, sceneImage, type EarthTile, type SceneImage } from './earth-image'
 import { earth, plus, scale, siteFrame, unit, type Vector } from './physics'
 
 // Set the simulation epoch to a morning launch. The inertial Sun also lights
@@ -24,6 +24,7 @@ export type PlanetFrame = {
   martianSurface:boolean
   atmosphere:boolean
   color:T.Color
+  destination?:{latitude:number;longitude:number}
 }
 export const cloudHeights=[1900,3950,7100] as const
 
@@ -60,17 +61,18 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
   const map=(key:SceneImage)=>maps.get(key)!
   const slotIndices=Array.from({length:globalTileSlots},(_,i)=>i)
   const slots=slotIndices.map(()=>({
-    key:undefined as SceneImage|undefined,
-    texture:{value:textureFor()}, bounds:{value:new T.Vector4()}, ready:{value:0},
+    requested:undefined as SceneImage|undefined,
+    texture:{value:textureFor()}, bounds:{value:new T.Vector4()}, ready:{value:0}, feather:{value:0}, range:{value:0},
   }))
   function useWorldTile(slot:typeof slots[number],tile:EarthTile){
-    if(slot.key===tile.key)return
-    slot.ready.value=0
-    slot.key=tile.key
-    slot.bounds.value.set(tile.west,tile.south,tile.east,tile.north)
+    if(slot.requested===tile.key)return
+    slot.requested=tile.key
     const assign=()=>{
       const image=sceneImage(tile.key)
-      if(slot.key!==tile.key||!image)return
+      if(slot.requested!==tile.key||!image)return
+      slot.bounds.value.set(tile.west,tile.south,tile.east,tile.north)
+      slot.feather.value=tile.feather
+      slot.range.value=tile.range
       slot.texture.value.image=image
       slot.texture.value.needsUpdate=true
       slot.ready.value=1
@@ -111,7 +113,7 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
         ['tile'+i,{value:map(key).texture}],['bounds'+i,{value:new T.Vector4(west,south,east,north)}],
         ['feather'+i,{value:feather}],['range'+i,{value:range}],['ready'+i,map(key).ready],
       ])),
-      ...Object.fromEntries(slots.flatMap(({texture,bounds,ready},i)=>[['world'+i,texture],['worldBounds'+i,bounds],['worldReady'+i,ready]])),
+      ...Object.fromEntries(slots.flatMap(({texture,bounds,ready,feather,range},i)=>[['world'+i,texture],['worldBounds'+i,bounds],['worldReady'+i,ready],['worldFeather'+i,feather],['worldRange'+i,range]])),
     },
     vertexShader:'varying vec2 screen; void main(){screen=position.xy;gl_Position=vec4(position.xy, .9999, 1.);}',
     fragmentShader:`
@@ -122,7 +124,7 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
       uniform float uMapReady,uWeatherReady,uLunarReady,uBodyReady,uCloudDetailReady;
       uniform sampler2D uMap,uCloud,uCloudDetail,uLunarMap,uBodyMap;
       ${terrainCoverage.map((_,i)=>`uniform sampler2D tile${i}; uniform vec4 bounds${i}; uniform float feather${i},range${i},ready${i};`).join(String.fromCharCode(10))}
-      ${slotIndices.map(i=>`uniform sampler2D world${i}; uniform vec4 worldBounds${i}; uniform float worldReady${i};`).join(String.fromCharCode(10))}
+      ${slotIndices.map(i=>`uniform sampler2D world${i}; uniform vec4 worldBounds${i}; uniform float worldReady${i},worldFeather${i},worldRange${i};`).join(String.fromCharCode(10))}
       vec3 blendTile(vec3 base,sampler2D map,vec4 bounds,vec2 location,vec2 dx,vec2 dy,float feather,float weight){
         vec2 span=bounds.zw-bounds.xy;
         vec2 uv=(location-bounds.xy)/span;
@@ -225,8 +227,10 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
           vec2 location=(coord-.5)*vec2(360.,180.);
           vec2 degrees=vec2(360.,180.);
           if(uEarth>.5){
-            ${slotIndices.map(i=>`if(worldReady${i}>.5)raw=blendTile(raw,world${i},worldBounds${i},location,dx*degrees,dy*degrees,.018,1.);`).join(String.fromCharCode(10))}
-            ${terrainCoverage.map((_,i)=>`if(ready${i}>.5)raw=blendTile(raw,tile${i},bounds${i},location,dx*degrees,dy*degrees,feather${i},range${i}<1.?1.:1.-smoothstep(range${i}*.43,range${i},distanceMeters));`).join(String.fromCharCode(10))}
+            ${slotIndices.map(i=>`if(worldReady${i}>.5&&worldRange${i}<1.)raw=blendTile(raw,world${i},worldBounds${i},location,dx*degrees,dy*degrees,worldFeather${i},1.);`).join(String.fromCharCode(10))}
+            ${terrainCoverage.map((tile,i)=>tile.range===0?`if(ready${i}>.5)raw=blendTile(raw,tile${i},bounds${i},location,dx*degrees,dy*degrees,feather${i},1.);`:'').join(String.fromCharCode(10))}
+            ${slotIndices.map(i=>`if(worldReady${i}>.5&&worldRange${i}>1.)raw=blendTile(raw,world${i},worldBounds${i},location,dx*degrees,dy*degrees,worldFeather${i},1.-smoothstep(worldRange${i}*.43,worldRange${i},distanceMeters));`).join(String.fromCharCode(10))}
+            ${terrainCoverage.map((tile,i)=>tile.range>0?`if(ready${i}>.5)raw=blendTile(raw,tile${i},bounds${i},location,dx*degrees,dy*degrees,feather${i},1.-smoothstep(range${i}*.43,range${i},distanceMeters));`:'').join(String.fromCharCode(10))}
             float water=smoothstep(.013,.066,raw.b-raw.r)*(1.-smoothstep(.12,.26,raw.r));
             if(water>.01){
               float w=fbm(location*vec2(263.,340.));
@@ -383,13 +387,9 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
           const needed=range===0?altitude>5700||!initialGulfView:altitude<range
           if(needed&&lat>south-horizon&&lat<north+horizon&&lon>west-horizon*1.5&&lon<east+horizon*1.5)map(key).load()
         }
-        if(altitude>12500&&u.uEye.value.length()<1.30){
-          const tiles=regionalEarthTiles(lat,lon)
-          const keys=new Set(tiles.map(tile=>tile.key))
-          const free=slots.filter(slot=>!slot.key||!keys.has(slot.key))
-          for(const tile of tiles){
-            if(!slots.some(slot=>slot.key===tile.key))useWorldTile(free.shift()!,tile)
-          }
+        if(u.uEye.value.length()<1.30){
+          const tiles=surfaceImagery(lat,lon,altitude,frame.destination)
+          tiles.forEach((tile,index)=>useWorldTile(slots[index],tile))
         }
       }
       if(frame.lunarSurface||frame.moonRadius>0&&camera.getWorldDirection(look).dot(frame.moon)>.75)map('moon').load()

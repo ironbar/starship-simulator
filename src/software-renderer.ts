@@ -2,7 +2,7 @@ import type { QualityLevel } from './scene'
 import * as T from 'three'
 
 import { plumeProfile, smooth } from './flight-effects'
-import { terrainCoverage, regionalEarthTiles, bodyImage, earthIndex, sceneImage, scenePixels } from './earth-image'
+import { earthTileOrder, terrainCoverage, surfaceImagery, bodyImage, earthIndex, sceneImage, scenePixels } from './earth-image'
 import { cloudHeights, sphereRay, type PlanetFrame } from './planet-view'
 const sun = new T.Vector3(.6,.47,.59).normalize()
 const fill = new T.Vector3(.4,.13,.8).normalize()
@@ -26,6 +26,7 @@ type Fragment = {
   color: string
   photo?:HTMLImageElement
   uv?:Face['corners']
+  detail?:{image:HTMLImageElement;span:readonly [number,number]}
 }
 
 /** Compatibility renderer for browsers without WebGL2. The camera and meshes are
@@ -141,12 +142,12 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
       }
       stacks.push({
         points:projected,offsets:face.offsets,z:(projected[a+2]+projected[b+2]+projected[c+2])/3,color,
-        photo:mesh.material.userData.photo,uv:face.corners,
+        photo:mesh.material.userData.photo,uv:face.corners,detail:mesh.material.userData.detailPhoto,
       })
     }
   }
 
-  function drawPhoto(photo:HTMLImageElement,uv:NonNullable<Face['corners']>,x0:number,y0:number,x1:number,y1:number,x2:number,y2:number) {
+  function drawPhoto(photo:HTMLImageElement,uv:NonNullable<Face['corners']>,x0:number,y0:number,x1:number,y1:number,x2:number,y2:number,opacity=.68) {
     const [u0,v0,u1,v1,u2,v2]=uv
     const du1=u1-u0,du2=u2-u0,dv1=v1-v0,dv2=v2-v0
     const determinant=du1*dv2-du2*dv1
@@ -159,7 +160,7 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
     ctx.save()
     ctx.clip()
     ctx.setTransform(a,b,c,d,x0-a*u0-c*v0,y0-b*u0-d*v0)
-    ctx.globalAlpha=.68
+    ctx.globalAlpha=opacity
     ctx.drawImage(photo,0,0,1,1)
     ctx.restore()
   }
@@ -215,9 +216,10 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
     const fx=basis[0]*x+basis[3]*y+basis[6]*z,fy=basis[1]*x+basis[4]*y+basis[7]*z,fz=basis[2]*x+basis[5]*y+basis[8]*z
     const subLongitude=Math.atan2(fy,fx)*degrees,subLatitude=Math.asin(Math.max(-1,Math.min(1,fz/radial)))*degrees
     const radiusOfView=Math.acos(Math.min(1,planet.radius/radial))*degrees+.04
-    const layers=planet.earth?[...regionalEarthTiles(subLatitude,subLongitude),...terrainCoverage]
+    const layers=planet.earth?[...surfaceImagery(subLatitude,subLongitude,heightAbove,planet.destination),...terrainCoverage]
       .filter(layer=>(layer.range===0||heightAbove<layer.range)&&subLatitude>=layer.south-radiusOfView&&subLatitude<=layer.north+radiusOfView&&
         subLongitude>=layer.west-radiusOfView*1.5&&subLongitude<=layer.east+radiusOfView*1.5)
+      .sort((a,b)=>earthTileOrder(a)-earthTileOrder(b))
       .map(layer=>({...layer,photo:scenePixels(layer.key,imageLoaded)})):[]
     const {x:sx,y:sy,z:sz}=planet.sun
     sun.copy(planet.sun)
@@ -479,6 +481,13 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
         ctx.stroke()
         ctx.fill()
         if(fragment.photo&&fragment.uv)drawPhoto(fragment.photo,fragment.uv,p[a],p[a+1],p[b],p[b+1],p[c],p[c+1])
+        if(fragment.uv&&fragment.detail){
+          const {image,span}=fragment.detail
+          const cityUV=fragment.uv.map((value,index)=>(value-.5)/span[index%2]+.5) as NonNullable<Face['corners']>
+          const [u0,v0,u1,v1,u2,v2]=cityUV
+          if(Math.max(u0,u1,u2)>0&&Math.min(u0,u1,u2)<1&&Math.max(v0,v1,v2)>0&&Math.min(v0,v1,v2)<1)
+            drawPhoto(image,cityUV,p[a],p[a+1],p[b],p[b+1],p[c],p[c+1],.94)
+        }
       }
       for(const {stage,power,profile} of plumes)drawPlume(stage,power,width,height,camera,profile,clock)
       drawSprites(smoke,width,height,camera)

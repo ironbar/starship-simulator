@@ -105,7 +105,6 @@ function FlightDeck() {
   const [cameraMenu, setCameraMenu] = useState(false)
   const [paused, setPaused] = useState(false)
   const [rate, setRate] = useState(1)
-  const deorbitWarp=useRef<{id:number;at:number}|null>(null)
   const [hud, setHud] = useState<'full' | 'cinematic' | 'hidden'>('full')
   const [dialog, setDialog] = useState<'help' | 'data' | 'settings' | 'training' | null>(null)
   const [training,setTraining]=useState(false)
@@ -177,13 +176,7 @@ function FlightDeck() {
     if(replay.current){seekReplay(replay.current.time,!replay.current.playing);return}
     setPaused(v=>!v)
   }
-  function changeRate(value: number) { deorbitWarp.current=null;setRate(value) }
-  function fastForwardToDeorbit(){
-    const craft=selected(sim)
-    if(!craft.burn)return
-    deorbitWarp.current={id:craft.id,at:craft.burn.at}
-    setRate(6400)
-  }
+  function changeRate(value: number) { setRate(value) }
   function switchCamera() { setCamera(v => cameras[(cameras.indexOf(v) + 1) % cameras.length]) }
   function cycleHud() { setHud(v => v === 'full' ? 'cinematic' : v === 'cinematic' ? 'hidden' : 'full') }
   function changeVariant(variant:ShipVariant){
@@ -342,14 +335,7 @@ function FlightDeck() {
           flight.command.throttle = clamp(flight.command.throttle + delta * dt * .4, 0, 1)
           setThrottle(flight.command.throttle)
         }
-        const warp=deorbitWarp.current
-        let flightRate=options.rate
-        if(warp&&(flight.id!==warp.id||flight.burn?.at!==warp.at||warp.at-sim.clock<=60)){
-          deorbitWarp.current=null
-          flightRate=1
-          setRate(1)
-        }
-        accumulator=advanceFrame(sim,accumulator+dt,flightRate,()=>{
+        accumulator=advanceFrame(sim,accumulator+dt,options.rate,()=>{
           if(sim.ships.some(ship=>ship.status!=='ready'))recording.current.capture(sim)
         })
       }
@@ -531,7 +517,7 @@ function FlightDeck() {
                 <label className="field"><span>Earth destination</span><select aria-label="Earth destination" value={earthDestination} onChange={e=>changeEarthDestination(e.target.value as EarthDestination)}>
                   {Object.keys(earthRouteInclination).map(site=><option key={site}>{site}</option>)}
                 </select></label>
-                <p className="target-warning">Autopilot launches to a parking orbit, then deorbits for the selected destination.</p>
+                <p className="target-warning">Autopilot flies a suborbital route to the selected destination.</p>
               </>}
               {!earthDestination&&<><div className="field mode-field"><span>Flight control</span><div className="segmented" role="group" aria-label="Flight control">{modes.map(item=><button key={item} aria-pressed={mode===item} className={mode===item?'active':''} onClick={()=>changeMode(item)}>{item}</button>)}</div></div>
               {target>325&&<p className="target-warning">Launch begins in low Earth orbit. Plan later burns for altitude and inclination. Higher targets may require refueling.</p>}
@@ -552,8 +538,6 @@ function FlightDeck() {
                 <>
                   <label className="throttle"><span>Throttle <b>{Math.round((mode==='Autopilot'?snap.throttle:throttle)*100)}%</b></span><input aria-label="Throttle" type="range" min="0" max="100" value={(mode==='Autopilot'?snap.throttle:throttle)*100} disabled={mode==='Autopilot' || snap.status==='impact' || snap.status==='cutoff'} onChange={e=>changeThrottle(Number(e.target.value)/100)} /></label>
                   {snap.kind==='stack'&&launched&&metrics.altitude>12000&&<button className="stage-command" onClick={stage}><Layers3 size={14}/> Hot stage <kbd>J</kbd></button>}
-                  {earthDestination&&snap.kind==='ship'&&snap.burn&&snap.goal?.type==='land'&&snap.burn.at>clockNow+60&&
-                    <div className="guidance launch-window"><Compass size={16}/> Deorbit in {clock(snap.burn.at-clockNow)} <button onClick={fastForwardToDeorbit}>Fast-forward</button></div>}
                   {hasOrbit&&<button className="stage-command" onClick={()=>setView('map')}><Orbit size={15}/> Mission planning <kbd>M</kbd></button>}
                   {mode==='Assisted'  && <div className="guidance"><Compass size={16}/> Target pitch {format(metrics.targetPitch)}° · throttle {Math.round(snap.recommended*100)}%</div>}
                   {mode!=='Autopilot' && launched && snap.status!=='impact' && <div className="touch-flight" aria-label="Touch steering">

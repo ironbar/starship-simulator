@@ -41,7 +41,6 @@ export const landingSites = {
 export const earthRouteInclination: Record<EarthDestination, number> = {
   Pamplona: 65,
   'Cape Canaveral': 42,
-  Starbase: 25.997,
 }
 export const catchEnvelope = { range:11, speed:5, tilt:12 }
 const landingEnvelope = { range:220, speed:6, tilt:15 }
@@ -236,8 +235,23 @@ function approach(craft:Craft, body:Body, t:number, latitude:number, longitude:n
   }
 }
 
-function entryDragArea(height:number){
-  return height>=105000?64:330+670*clamp((30000-height)/18000,0,1)
+function entryDragArea(height:number,speed:number,q:number,massKg:number){
+  const ramp=(from:number,to:number)=>{
+    const fraction=clamp((height-from)/(to-from),0,1)
+    return fraction*fraction*(3-2*fraction)
+  }
+  const broadside=64+266*(1-ramp(78000,110000))+670*(1-ramp(12000,30000))
+  // Approximate attitude trim at high dynamic pressure. The low-speed
+  // broadside model still governs the belly flop and terminal descent.
+  const trim=clamp((speed-650)/1100,0,1)
+  const loadArea=6*standardGravity*massKg/Math.max(1,q)
+  const trimmed=Math.min(broadside,loadArea)
+  return broadside+(trimmed-broadside)*trim
+}
+
+function entryLift(up:Vector,flow:Vector,speed:number,drag:number){
+  const authority=clamp((speed-950)/2100,0,1)
+  return scale(unit(tangent(up,flow)),drag*.28*authority)
 }
 
 function atmosphericApproach(craft:Craft,body:Body,time:number,goal:Extract<Goal,{type:'land'}>,frame:ReturnType<typeof local>){
@@ -274,12 +288,14 @@ function atmosphericApproach(craft:Craft,body:Body,time:number,goal:Extract<Goal
   const targetVelocity=scale(unit(error),Math.min(240,norm(error)/Math.max(4,lead*.68)))
   const correction=scale(minus(targetVelocity,frame.horizontal),1/Math.max(2,lead*.18))
   const aero=craft.q*(craft.reef??330)/mass(craft)
-  const lift=height<26000&&speed<1150?scale(unit(tangent(correction,direction)),Math.min(norm(correction),aero*.47)):[0,0,0] as Vector
+  const lift=height<26000&&speed<1150
+    ? scale(unit(tangent(correction,direction)),Math.min(norm(correction),aero*.47))
+    : entryLift(frame.up,direction,speed,aero)
   const belly=unit(tangent(frame.up,direction))
   const horizontal=unit(tangent(belly,frame.up))
   const bodyAxis=norm(horizontal)>.5?horizontal:unit(tangent(unit(error),frame.up))
   const target=height>24000||speed>620?unit(plus(belly,scale(direction,.38))):unit(plus(bodyAxis,scale(unit(lift),.28)))
-  return {target,throttle:0,engines:3,phase:height>120000?'Deorbit coast':height>24000&&speed>750?'Atmospheric entry':'Belly flop',lift}
+  return {target,throttle:0,engines:3,phase:height>120000?(craft.config.earthDestination?'Suborbital coast':'Deorbit coast'):speed>750?'Atmospheric entry':'Belly flop',lift}
 }
 
 function upperAscent(craft:Craft,body:Body) {
@@ -474,14 +490,60 @@ function predictEntry(position:Vector,velocity:Vector,body:Body, duration:number
       const correction=tangent(minus(target,ahead),up)
       return {correction,error:norm(correction)}
     }
-    if(height>120000)return null
+    if(height>120000){
+      const step=Math.min(12,duration*1.4-t)
+      if(step<=0)return null
+      const next=coast(p,v,body,step)
+      p=next.position;v=next.velocity;t+=step
+      continue
+    }
     const q=.5*body.atmosphere[0]*Math.exp(-Math.max(0,height)/body.atmosphere[1])*dot(relative,relative)
-    const dv=plus(scale(p,-body.mu/r**3),scale(unit(relative),-q*entryDragArea(height)/massKg))
+    const flow=unit(relative)
+    const drag=q*entryDragArea(height,norm(relative),q,massKg)/massKg
+    const dv=plus(plus(scale(p,-body.mu/r**3),scale(flow,-drag)),entryLift(unit(p),flow,norm(relative),drag))
     p=plus(plus(p,scale(v,dt)),scale(dv,.5*dt*dt))
     v=plus(v,scale(dv,dt))
     t+=dt
   }
   return null
+}
+
+function planDirectLanding(session:Session,ship:Craft,site:EarthDestination){
+  const body=bodies.Earth
+  const [latitude,longitude]=landingSites[site]
+  const delay=16
+  const from=coast(ship.position,ship.velocity,body,delay)
+  const departureTime=session.clock+delay
+  const candidates:{vector:Vector;score:number}[]=[]
+  for(let duration=100;duration<=5200;duration+=28){
+    const targetTime=departureTime+duration
+    const surface=pointOnBody(body,latitude,longitude,targetTime,14000)
+    const ahead=unit(cross(cross(from.position,surface),surface))
+    let target=scale(unit(plus(surface,scale(ahead,250000))),norm(surface))
+    for(let pass=0;pass<9;pass++){
+      const solution=intercept(from.position,target,duration,body,false)
+      if(!solution||dot(solution.arrival,unit(target))>=0)break
+      const vector=minus(solution.departure,from.velocity)
+      const post=finiteBurnPrediction(from,vector,body,mass(ship))
+      if(post.massKg<vehicle.ship.dry+18000)break
+      const orbit=elements(post.position,post.velocity,body)
+      if(orbit.periapsis>75000)break
+      const prediction=predictEntry(post.position,post.velocity,body,duration,post.massKg,departureTime+post.duration,latitude,longitude)
+      if(!prediction)break
+      candidates.push({vector,score:prediction.error*.12+duration*.7+norm(vector)*.06})
+      if(prediction.error<300)break
+      target=scale(unit(plus(target,scale(prediction.correction,1.06))),norm(target))
+    }
+  }
+  candidates.sort((a,b)=>a.score-b.score)
+  for(const {vector} of candidates.slice(0,180)){
+    const post=finiteBurnPrediction(from,vector,body,mass(ship))
+    if(!testEntry(ship,body,post,departureTime+post.duration,latitude,longitude,site,false,9))continue
+    if(!setBurn(ship,departureTime,vector,'Point-to-point burn'))continue
+    ship.goal={type:'land',latitude,longitude,site}
+    return true
+  }
+  return false
 }
 
 export function planLanding(session:Session,craft:Craft, latitude:number,longitude:number,site:string) {
@@ -566,7 +628,7 @@ export function planLanding(session:Session,craft:Craft, latitude:number,longitu
   return true
 }
 
-function testEntry(origin:Craft,body:Body,state:Point & {massKg:number},epoch:number,latitude:number,longitude:number,site:string,tower:boolean){
+function testEntry(origin:Craft,body:Body,state:Point & {massKg:number},epoch:number,latitude:number,longitude:number,site:string,tower:boolean,maxLoad=Infinity){
   const craft:Craft={...origin,...state,events:undefined,config:{...origin.config,mode:'Autopilot'}, status:'flight',
     phase:'Atmospheric entry',burn:undefined,fuel:state.massKg-vehicle.ship.dry,
     goal:{type:'land',latitude,longitude,site,tower},landingStart:undefined,forward:unit(state.velocity),dockedTo:undefined}
@@ -578,6 +640,7 @@ function testEntry(origin:Craft,body:Body,state:Point & {massKg:number},epoch:nu
     const dt=height>108000?3:height>30000?.65:height>3500?.20:.05
     trial.clock+=dt;craft.elapsed=trial.clock
     fly(trial,craft,dt)
+    if(craft.gLoad>maxLoad)return false
   }
   return false
 }
@@ -726,16 +789,27 @@ function changePrimary(session:Session,craft:Craft) {
 const assemblyUnsafe=(craft:Craft)=>craft.dockedTo!==undefined
 
 function fly(session:Session,craft:Craft,dt:number) {
-  const routeDestination=craft.phase==='Orbital insertion'&&!craft.goal?craft.config.earthDestination:undefined
   const body=bodyFor(craft), f=local(craft,body)
   const height=f.r-body.radius
   const density=body.atmosphere?body.atmosphere[0]*Math.exp(-Math.max(0,height)/body.atmosphere[1]):0
   craft.q=.5*density*dot(f.air,f.air)
   craft.peakQ=Math.max(craft.q,craft.peakQ)
   const recovering=craft.kind==='booster'
-  craft.reef=recovering?(craft.recovery==='approach'&&craft.landingStart===undefined&&height<65000?260:55):craft.goal?.type==='land' && height<105000 && body.atmosphere ? (craft.landingStart===undefined?entryDragArea(height):64+(entryDragArea(height)-64)*(1-Math.abs(dot(craft.forward,unit(f.air))))**2):64
+  craft.reef=recovering?(craft.recovery==='approach'&&craft.landingStart===undefined&&height<65000?260:55):craft.goal?.type==='land' && height<110000 && body.atmosphere ? (craft.landingStart===undefined?entryDragArea(height,norm(f.air),craft.q,mass(craft)):64+(entryDragArea(height,norm(f.air),craft.q,mass(craft))-64)*(1-Math.abs(dot(craft.forward,unit(f.air))))**2):64
   let order:{target:Vector;throttle:number;engines:number;phase:string;lift?:Vector}={target:craft.forward,throttle:0,engines:configFor(craft).engines,phase:craft.phase}
   const elapsedSinceRelease=craft.stagedAt===undefined?Infinity:session.clock-craft.stagedAt
+  const destination=craft.config.earthDestination
+  if(craft.kind==='ship'&&destination&&!craft.goal&&craft.config.mode==='Autopilot'){
+    const firstCheck=destination==='Pamplona'?230:190
+    const attempt=[firstCheck,firstCheck+15,firstCheck+30].find(at=>elapsedSinceRelease>=at&&elapsedSinceRelease-dt<at)
+    if(attempt!==undefined){
+      if(planDirectLanding(session,craft,destination)){
+        session.message='Direct flight to '+destination+' planned.'
+      }else if(attempt===firstCheck+30){
+        session.message='No direct flight solution for '+destination+'. Continuing to parking orbit.'
+      }
+    }
+  }
   const insertion=craft.kind==='ship'&&craft.phase!=='Orbital insertion'&&craft.primary==='Earth'&&elapsedSinceRelease<700&&craft.status!=='orbit'&&!craft.goal
   const separationClearance=insertion&&elapsedSinceRelease<.9||recovering&&elapsedSinceRelease<.62
   if(recovering) {
@@ -850,7 +924,10 @@ function fly(session:Session,craft:Craft,dt:number) {
   if(craft.burn&&session.clock-dt>=craft.burn.at-1e-8&&thrust>0){
     const progress=scale(thrustAcceleration,dt)
     if(dot(progress,craft.burn.remaining)>0){
-      if(norm(progress)>=norm(craft.burn.remaining))craft.burn=undefined
+      if(norm(progress)>=norm(craft.burn.remaining)){
+        if(craft.burn.label==='Point-to-point burn'&&craft.events)craft.events.SECO??=craft.flightTime
+        craft.burn=undefined
+      }
       else craft.burn.remaining=minus(craft.burn.remaining,progress)
     }
   }
@@ -879,14 +956,6 @@ function fly(session:Session,craft:Craft,dt:number) {
     if(!insertion && o.periapsis>Math.min(130000,body.radius*.035)&&o.eccentricity<1)craft.status='orbit'
     else if(craft.status==='orbit')craft.status='flight'
     if(craft.status==='orbit'&&craft.stagedAt!==undefined&&craft.events)craft.events.SECO??=craft.flightTime
-  }
-  if(routeDestination&&craft.status==='orbit'){
-    const [latitude,longitude]=landingSites[routeDestination]
-    if(planLanding(session,craft,latitude,longitude,routeDestination)){
-      session.message='Landing at '+routeDestination+' planned. Coast to the deorbit window.'
-    }else{
-      session.message='No safe approach to '+routeDestination+' from this orbit. The ship remains in orbit.'
-    }
   }
   const goal=craft.goal
   const elevation=body.name==='Earth'?underEarthCraft(craft.position,session.clock):0

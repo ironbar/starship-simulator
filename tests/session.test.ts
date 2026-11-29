@@ -209,18 +209,25 @@ for(const [scenario,body,site] of [['entry','Earth','Pamplona'],['starbase','Ear
   })
 }
 
-for(const site of ['Pamplona','Cape Canaveral','Starbase'] as const){
-  test('Earth point-to-point flies from the pad to '+site,()=>{
+for(const [site,deadline] of [['Pamplona',2400],['Cape Canaveral',1600]] as const){
+  test('Earth point-to-point lands without orbiting at '+site,()=>{
     const session=newSession({mode:'Autopilot',target:200,inclination:earthRouteInclination[site],earthDestination:site})
     const ship=selected(session)
     start(ship)
-    skipCountdown(ship)
-    assert.ok(until(session,1000,()=>ship.status==='orbit'))
-    assert.equal(ship.goal?.type,'land',session.message)
-    assert.ok(ship.goal?.type==='land'&&ship.goal.site===site)
-    assert.equal(ship.burn?.label,'Deorbit burn')
-    const terminal=site==='Starbase'?'caught':'landed'
-    assert.ok(until(session,140000,()=>ship.status===terminal),ship.phase)
+    let entryLoad=0
+    let reachedAtmosphere=false
+    assert.ok(until(session,deadline,()=>{
+      assert.notEqual(ship.status,'orbit')
+      assert.notEqual(ship.status,'impact')
+      if(ship.phase==='Atmospheric entry'){
+        reachedAtmosphere=true
+        entryLoad=Math.max(entryLoad,ship.gLoad)
+      }
+      return ship.status==='landed'
+    }),ship.phase)
+    assert.equal(ship.phase,'Landed at '+site)
+    assert.ok(reachedAtmosphere)
+    assert.ok(entryLoad<9,'Peak atmospheric-entry load was '+entryLoad)
     assert.equal(session.ships.find(craft=>craft.kind==='booster')?.status,'caught')
   })
 }

@@ -54,7 +54,7 @@ export type Mode = 'Assisted' | 'Autopilot' | 'Manual'
 export type Status = 'ready' | 'countdown' | 'ignition' | 'flight' | 'cutoff' | 'impact' | 'orbit' | 'caught' | 'landed'
 export type Command = { pitch: number; yaw: number; roll: number; throttle: number }
 export type ShipVariant = 'standard' | 'lunar'
-export type EarthDestination = 'Pamplona' | 'Cape Canaveral' | 'Starbase'
+export type EarthDestination = 'Pamplona' | 'Cape Canaveral'
 export type Config = { mode: Mode; target: number; boosterMode?: Mode; role?: "ship" | "tanker"; inclination?: number; variant?: ShipVariant; earthDestination?: EarthDestination }
 export type State = {
   id?: number; kind?: 'stack' | 'booster' | 'ship'; primary?: string; secondary?: number; related?: number

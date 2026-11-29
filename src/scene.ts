@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { bodyFor, catchPinHeight, catchRailHeight, pointOnBody, shipCatchHeight, shipCatchPinHeight, shipTowerLongitude, type Craft } from './session'
+import { bodyFor, catchPinHeight, catchRailHeight, landingSites, pointOnBody, shipCatchHeight, shipCatchPinHeight, shipTowerLongitude, type Craft } from './session'
 import { condensationStrength, padSequence, plumeProfile, smooth, smokeTexture, sprayPressure, waterDropletTexture } from './flight-effects'
 import { createPlanetBackdrop, solarDirection, type PlanetFrame } from './planet-view'
 import { bodies, ephemeris } from './orbit'
@@ -801,9 +801,13 @@ export function createScene(canvas: HTMLCanvasElement) {
     const moonWorld=ephemeris(bodies.Moon,flight.elapsed,flight.orbitNormal).position
     const moonRelative=flight.primary==='Earth'?minus(moonWorld,flight.position):[0,0,0] as Vector
     const moonDistance=norm(moonRelative)
+    const route=flight.config.earthDestination
+    const [landingLat,landingLon]=route?landingSites[route]:[undefined,undefined]
+    const destination=flight.goal?.type==='land'?flight.goal:
+      landingLat!==undefined&&landingLon!==undefined?{latitude:landingLat,longitude:landingLon}:undefined
     const backdrop:PlanetFrame={body:primary.name,radius:primary.radius,center:new T.Vector3(0,-norm(flight.position),0),basis,
       sun:sunVector,moon:toLocal(unit(moonRelative)),moonRadius:moonDistance?Math.asin(bodies.Moon.radius/moonDistance):0,
-      earth:primary.name==='Earth',lunarSurface:primary.name==='Moon',martianSurface:primary.name==='Mars',atmosphere:!!primary.atmosphere,color:new T.Color(primary.color)}
+      earth:primary.name==='Earth',lunarSurface:primary.name==='Moon',martianSurface:primary.name==='Mars',atmosphere:!!primary.atmosphere,destination,color:new T.Color(primary.color)}
     const lit=smooth(-.14,.10,sunVector.y)
     const twilight=1-smooth(.02,.38,sunVector.y)
     const siteLighting=launchSite&&physicalHeight<1300?(1-lit)*1550:0
@@ -824,8 +828,9 @@ export function createScene(canvas: HTMLCanvasElement) {
       const region=tile.region
       const local=Math.abs(location.latitude-region.latitude)<region.span*2&&Math.abs(location.longitude-region.longitude)<region.span*2
       const show=primary.name==='Earth'&&region.name!=='starbase'&&local && physicalHeight<20_000
-      if(show)tile.load()
-      tile.mesh.visible=show&&tile.ready()&&(region.name!=='navarra'||!terrain.some(t=>t.region.name==='pamplona'&&t.mesh.visible))
+      const nearDestination=destination&&Math.abs(destination.latitude-region.latitude)<region.span&&Math.abs(destination.longitude-region.longitude)<region.span
+      if(show||primary.name==='Earth'&&nearDestination)tile.load()
+      tile.mesh.visible=show&&tile.ready()
       if(!tile.mesh.visible)continue
       const a=rad(region.latitude),b=rad(region.longitude)+primary.rotation*flight.elapsed
       const radial:Vector=[Math.cos(a)*Math.cos(b),Math.cos(a)*Math.sin(b),Math.sin(a)]
@@ -1191,7 +1196,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       jetMaterial.dispose()
       delugeGlow.material.dispose()
       stagingExhaust.forEach(sprite=>sprite.material.dispose())
-      for(const tile of terrain){tile.mesh.material.map?.dispose();tile.mesh.material.dispose()}
+      for(const tile of terrain)tile.dispose()
 
       environment?.dispose()
       renderer?.dispose()
