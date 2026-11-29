@@ -1,6 +1,6 @@
 import {
   clamp, createFlight, cross, dot, earth, hotStageShipEngines, hotStageShipThrottle, norm, minus, plus, rad, scale, siteFrame, standardGravity, start, stepFlight, stepSeconds,
-  turnTowards, unit, vehicle, type Config, type State, type Vector,
+  turnTowards, unit, vehicle, type Config, type EarthDestination, type State, type Vector,
 } from './physics'
 import { groundElevation, underEarthCraft } from './geography'
 import { bodies, coast, elements, ephemeris, intercept, ejection, timeToApsis, type Body } from './orbit'
@@ -36,6 +36,13 @@ export const landingSites = {
   'Apollo 11 site': [.674,23.473],
   'Jezero Crater': [18.38,77.58],
 } as const
+// Launch guidance takes time to pitch out of the vertical climb. These
+// heading settings give the landing planner reachable ground tracks.
+export const earthRouteInclination: Record<EarthDestination, number> = {
+  Pamplona: 65,
+  'Cape Canaveral': 42,
+  Starbase: 25.997,
+}
 export const catchEnvelope = { range:11, speed:5, tilt:12 }
 const landingEnvelope = { range:220, speed:6, tilt:15 }
 const reserve = 15_000
@@ -719,6 +726,7 @@ function changePrimary(session:Session,craft:Craft) {
 const assemblyUnsafe=(craft:Craft)=>craft.dockedTo!==undefined
 
 function fly(session:Session,craft:Craft,dt:number) {
+  const routeDestination=craft.phase==='Orbital insertion'&&!craft.goal?craft.config.earthDestination:undefined
   const body=bodyFor(craft), f=local(craft,body)
   const height=f.r-body.radius
   const density=body.atmosphere?body.atmosphere[0]*Math.exp(-Math.max(0,height)/body.atmosphere[1]):0
@@ -871,6 +879,14 @@ function fly(session:Session,craft:Craft,dt:number) {
     if(!insertion && o.periapsis>Math.min(130000,body.radius*.035)&&o.eccentricity<1)craft.status='orbit'
     else if(craft.status==='orbit')craft.status='flight'
     if(craft.status==='orbit'&&craft.stagedAt!==undefined&&craft.events)craft.events.SECO??=craft.flightTime
+  }
+  if(routeDestination&&craft.status==='orbit'){
+    const [latitude,longitude]=landingSites[routeDestination]
+    if(planLanding(session,craft,latitude,longitude,routeDestination)){
+      session.message='Landing at '+routeDestination+' planned. Coast to the deorbit window.'
+    }else{
+      session.message='No safe approach to '+routeDestination+' from this orbit. The ship remains in orbit.'
+    }
   }
   const goal=craft.goal
   const elevation=body.name==='Earth'?underEarthCraft(craft.position,session.clock):0

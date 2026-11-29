@@ -7,7 +7,7 @@ import { bodies, coast, elements, intercept } from '../src/orbit'
 import { FlightRecording } from '../src/replay'
 import { loadScenario } from '../src/training'
 import {
-  addLaunch, advance, advanceFrame, altitude, beginTransfer, capacity, catchHeight, dock, integrationStep, landingSites, shipCatchHeight, maxRate, planLanding, planNode,
+  addLaunch, advance, advanceFrame, altitude, beginTransfer, capacity, catchHeight, dock, earthRouteInclination, integrationStep, landingSites, shipCatchHeight, maxRate, planLanding, planNode,
   planOrbit, planTravel, refillPropellant, selected, separate, undock, newSession, type Craft, type Session,
 } from '../src/session'
 
@@ -206,6 +206,22 @@ for(const [scenario,body,site] of [['entry','Earth','Pamplona'],['starbase','Ear
     assert.equal(ship.fuel>0,true)
     const terrain=site==='Starbase'?shipCatchHeight:body==='Earth'?groundElevation(latitude,longitude):0
     assert.ok(Math.abs(altitude(ship)-terrain)<35)
+  })
+}
+
+for(const site of ['Pamplona','Cape Canaveral','Starbase'] as const){
+  test('Earth point-to-point flies from the pad to '+site,()=>{
+    const session=newSession({mode:'Autopilot',target:200,inclination:earthRouteInclination[site],earthDestination:site})
+    const ship=selected(session)
+    start(ship)
+    skipCountdown(ship)
+    assert.ok(until(session,1000,()=>ship.status==='orbit'))
+    assert.equal(ship.goal?.type,'land',session.message)
+    assert.ok(ship.goal?.type==='land'&&ship.goal.site===site)
+    assert.equal(ship.burn?.label,'Deorbit burn')
+    const terminal=site==='Starbase'?'caught':'landed'
+    assert.ok(until(session,140000,()=>ship.status===terminal),ship.phase)
+    assert.equal(session.ships.find(craft=>craft.kind==='booster')?.status,'caught')
   })
 }
 

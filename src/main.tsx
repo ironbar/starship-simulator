@@ -14,8 +14,8 @@ import '@fontsource/ibm-plex-mono/latin-500.css'
 import '@fontsource/barlow-condensed/latin-500.css'
 import '@fontsource/barlow-condensed/latin-600.css'
 import '@fontsource/barlow-condensed/latin-700.css'
-import { setFlightMode, clamp, hotStageShipEngines, hotStageShipThrottle, skipCountdown, start, telemetry, vehicle, type Mode, type ShipVariant } from './physics'
-import { addLaunch, advanceFrame, bodyFor, capacity, maxRate, newSession, refillPropellant, resetPad, selected, separate, type Craft } from './session'
+import { setFlightMode, clamp, hotStageShipEngines, hotStageShipThrottle, skipCountdown, start, telemetry, vehicle, type Mode, type EarthDestination, type ShipVariant } from './physics'
+import { addLaunch, advanceFrame, bodyFor, capacity, earthRouteInclination, maxRate, newSession, refillPropellant, resetPad, selected, separate, type Craft } from './session'
 import { elements } from './orbit'
 import { coordinates, regionAt } from './geography'
 import { engineLayout } from './engines'
@@ -105,6 +105,7 @@ function FlightDeck() {
   const [cameraMenu, setCameraMenu] = useState(false)
   const [paused, setPaused] = useState(false)
   const [rate, setRate] = useState(1)
+  const deorbitWarp=useRef<{id:number;at:number}|null>(null)
   const [hud, setHud] = useState<'full' | 'cinematic' | 'hidden'>('full')
   const [dialog, setDialog] = useState<'help' | 'data' | 'settings' | 'training' | null>(null)
   const [training,setTraining]=useState(false)
@@ -168,11 +169,21 @@ function FlightDeck() {
   }
   function changeThrottle(value: number) { const craft=selected(sim);craft.command.throttle = clamp(value, 0, 1); setThrottle(craft.command.throttle) }
   function changeTarget(value: number) { selected(sim).config.target = value; setTarget(value) }
+  function changeEarthDestination(destination?:EarthDestination){
+    selected(sim).config.earthDestination=destination
+    update()
+  }
   function togglePause() {
     if(replay.current){seekReplay(replay.current.time,!replay.current.playing);return}
     setPaused(v=>!v)
   }
-  function changeRate(value: number) { setRate(value) }
+  function changeRate(value: number) { deorbitWarp.current=null;setRate(value) }
+  function fastForwardToDeorbit(){
+    const craft=selected(sim)
+    if(!craft.burn)return
+    deorbitWarp.current={id:craft.id,at:craft.burn.at}
+    setRate(6400)
+  }
   function switchCamera() { setCamera(v => cameras[(cameras.indexOf(v) + 1) % cameras.length]) }
   function cycleHud() { setHud(v => v === 'full' ? 'cinematic' : v === 'cinematic' ? 'hidden' : 'full') }
   function changeVariant(variant:ShipVariant){
@@ -183,8 +194,16 @@ function FlightDeck() {
   }
   function begin() {
     const craft=selected(sim)
+    const destination=craft.config.earthDestination
     craft.config={...craft.config,target,boosterMode,role,inclination}
-    craft.name='Flight '+craft.id+' · '+(role==='tanker'?'Tanker stack':'Stack')
+    if(destination){
+      craft.config={...craft.config,target:200,mode:'Autopilot',boosterMode:'Autopilot',role:'ship',variant:'standard',
+        inclination:earthRouteInclination[destination]}
+      craft.padEpoch=undefined
+      craft.targetId=undefined
+      setMode('Autopilot')
+    }
+    craft.name='Flight '+craft.id+' · '+(destination??(role==='tanker'?'Tanker stack':'Stack'))
     recording.current.capture(sim,true)
     start(craft)
     recording.current.capture(sim,true)
@@ -192,7 +211,7 @@ function FlightDeck() {
     update()
   }
   function reset() {
-    if(!resetPad(sim,{ mode, target,boosterMode,role,inclination,variant:selected(sim).config.variant }))return
+    if(!resetPad(sim,{ mode, target,boosterMode,role,inclination,variant:selected(sim).config.variant,earthDestination:selected(sim).config.earthDestination }))return
     keys.current.clear()
     setPaused(false)
     changeRate(1)
@@ -323,7 +342,14 @@ function FlightDeck() {
           flight.command.throttle = clamp(flight.command.throttle + delta * dt * .4, 0, 1)
           setThrottle(flight.command.throttle)
         }
-        accumulator=advanceFrame(sim,accumulator+dt,options.rate,()=>{
+        const warp=deorbitWarp.current
+        let flightRate=options.rate
+        if(warp&&(flight.id!==warp.id||flight.burn?.at!==warp.at||warp.at-sim.clock<=60)){
+          deorbitWarp.current=null
+          flightRate=1
+          setRate(1)
+        }
+        accumulator=advanceFrame(sim,accumulator+dt,flightRate,()=>{
           if(sim.ships.some(ship=>ship.status!=='ready'))recording.current.capture(sim)
         })
       }
@@ -424,6 +450,7 @@ function FlightDeck() {
   const hasOrbit=snap.kind==='ship'&&snap.status==='orbit'
   const missionTitle=snap.kind==='stack'?'Launch Control':snap.kind==='booster'?'Booster Recovery':snap.primary+' Flight'
   const locationName=snap.kind==='stack'||snap.kind==='booster'?'STARBASE, TEXAS':snap.primary.toUpperCase()+' FLIGHT OPERATIONS'
+  const earthDestination=snap.config.earthDestination
   const rates=[1,2,4,8,30,100,400,1600,6400,25000,100000,500000,2000000]
   const visibleHud = hud !== 'hidden'
   const panel = hud === 'full'
@@ -492,10 +519,21 @@ function FlightDeck() {
           <div className="setup">
             <div className="setup-head"><span><Layers3 size={16} />{ready ? 'Mission setup' : 'Flight controls'}</span><span className={'status-tag ' + (ready ? 'ready' : '')}><i/>{ready ? 'ON PAD' : snap.kind==='stack'&&!snap.hotStage?phaseNames[snap.status].toUpperCase():snap.phase.toUpperCase()}</span></div>
             {ready ? <>
-              <label className="field"><span>Starship variant</span><select value={snap.config.variant??'standard'} onChange={e=>changeVariant(e.target.value as ShipVariant)}><option value="standard">Starship</option><option value="lunar">Starship HLS · Lunar</option></select></label>
-              <label className="field"><span>Target orbit </span><select value={target} onChange={e=>{const v=+e.target.value;if(v===-1){changeTarget(250);setDetails(true)}else changeTarget(v)}} aria-label="Target orbit">
-              {![200,300,400,600,20000,35786].includes(target)&&<option value={target}>Custom · {target.toLocaleString()} km</option>}<option value="200">Low Earth Orbit · 200 km</option><option value="300">Low Earth Orbit · 300 km</option><option value="400">Low Earth Orbit · 400 km</option><option value="600">Low Earth Orbit · 600 km</option><option value="20000">Medium Earth Orbit · 20,000 km</option><option value="35786">Geostationary altitude · 35,786 km</option><option value={-1}>Custom orbit</option></select></label>
-              <div className="field mode-field"><span>Flight control</span><div className="segmented" role="group" aria-label="Flight control">{modes.map(item=><button key={item} aria-pressed={mode===item} className={mode===item?'active':''} onClick={()=>changeMode(item)}>{item}</button>)}</div></div>
+              {!earthDestination&&<label className="field"><span>Starship variant</span><select value={snap.config.variant??'standard'} onChange={e=>changeVariant(e.target.value as ShipVariant)}><option value="standard">Starship</option><option value="lunar">Starship HLS · Lunar</option></select></label>}
+              <label className="field"><span>Target orbit </span><select value={earthDestination?'earth-route':target} onChange={e=>{
+                if(e.target.value==='earth-route'){changeEarthDestination('Cape Canaveral');return}
+                changeEarthDestination()
+                const value=+e.target.value
+                if(value===-1){changeTarget(250);setDetails(true)}else changeTarget(value)
+              }} aria-label="Target orbit">
+              {![200,300,400,600,20000,35786].includes(target)&&<option value={target}>Custom · {target.toLocaleString()} km</option>}<option value="200">Low Earth Orbit · 200 km</option><option value="300">Low Earth Orbit · 300 km</option><option value="400">Low Earth Orbit · 400 km</option><option value="600">Low Earth Orbit · 600 km</option><option value="20000">Medium Earth Orbit · 20,000 km</option><option value="35786">Geostationary altitude · 35,786 km</option><option value={-1}>Custom orbit</option><option value="earth-route">Earth point-to-point</option></select></label>
+              {earthDestination&&<>
+                <label className="field"><span>Earth destination</span><select aria-label="Earth destination" value={earthDestination} onChange={e=>changeEarthDestination(e.target.value as EarthDestination)}>
+                  {Object.keys(earthRouteInclination).map(site=><option key={site}>{site}</option>)}
+                </select></label>
+                <p className="target-warning">Autopilot launches to a parking orbit, then deorbits for the selected destination.</p>
+              </>}
+              {!earthDestination&&<><div className="field mode-field"><span>Flight control</span><div className="segmented" role="group" aria-label="Flight control">{modes.map(item=><button key={item} aria-pressed={mode===item} className={mode===item?'active':''} onClick={()=>changeMode(item)}>{item}</button>)}</div></div>
               {target>325&&<p className="target-warning">Launch begins in low Earth orbit. Plan later burns for altitude and inclination. Higher targets may require refueling.</p>}
               <button className="advanced-button" aria-expanded={details} onClick={()=>setDetails(v=>!v)}><Settings2 size={13}/> Mission options</button>
               {details&&<div className="advanced-options">
@@ -505,6 +543,7 @@ function FlightDeck() {
                 <label className="field"><span>Inclination (degrees)</span><input type="number" min="25.997" max="154.003" step=".001" key={snap.id+'-inclination-'+inclination} defaultValue={inclination} onBlur={e=>{const value=clamp(+e.target.value,25.997,154.003);setInclination(value);e.target.value=String(value)}}/></label>
                 <label className="field"><span>Target altitude (km)</span><input type="number" min="160" max="80000" key={snap.id+'-altitude-'+target} defaultValue={target} onBlur={e=>{const value=Math.round(clamp(+e.target.value,160,80000));changeTarget(value);e.target.value=String(value)}}/></label>
               </div>}
+              </>}
               <button className="primary" onClick={begin}><Play size={16} fill="currentColor"/> Start countdown</button>
               <button className="training-link" onClick={()=>setDialog('training')}><Crosshair size={13}/> Practice a flight phase</button>
             </> : <>
@@ -513,6 +552,8 @@ function FlightDeck() {
                 <>
                   <label className="throttle"><span>Throttle <b>{Math.round((mode==='Autopilot'?snap.throttle:throttle)*100)}%</b></span><input aria-label="Throttle" type="range" min="0" max="100" value={(mode==='Autopilot'?snap.throttle:throttle)*100} disabled={mode==='Autopilot' || snap.status==='impact' || snap.status==='cutoff'} onChange={e=>changeThrottle(Number(e.target.value)/100)} /></label>
                   {snap.kind==='stack'&&launched&&metrics.altitude>12000&&<button className="stage-command" onClick={stage}><Layers3 size={14}/> Hot stage <kbd>J</kbd></button>}
+                  {earthDestination&&snap.kind==='ship'&&snap.burn&&snap.goal?.type==='land'&&snap.burn.at>clockNow+60&&
+                    <div className="guidance launch-window"><Compass size={16}/> Deorbit in {clock(snap.burn.at-clockNow)} <button onClick={fastForwardToDeorbit}>Fast-forward</button></div>}
                   {hasOrbit&&<button className="stage-command" onClick={()=>setView('map')}><Orbit size={15}/> Mission planning <kbd>M</kbd></button>}
                   {mode==='Assisted'  && <div className="guidance"><Compass size={16}/> Target pitch {format(metrics.targetPitch)}° · throttle {Math.round(snap.recommended*100)}%</div>}
                   {mode!=='Autopilot' && launched && snap.status!=='impact' && <div className="touch-flight" aria-label="Touch steering">
