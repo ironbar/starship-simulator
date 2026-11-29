@@ -1,19 +1,20 @@
 import * as T from 'three'
 import { bodyFor, catchPinHeight, catchRailHeight, earthRouteTarget, pointOnBody, shipCatchHeight, shipCatchPinHeight, shipTowerLongitude, type Craft } from './session'
-import { condensationStrength, padSequence, plumeProfile, smooth, smokeTexture, sprayPressure, waterDropletTexture } from './flight-effects'
+import { condensationStrength, padSequence, smooth, smokeTexture, sprayPressure, waterDropletTexture } from './flight-effects'
 import { createPlanetBackdrop, solarDirection, type PlanetFrame } from './planet-view'
 import { bodies, ephemeris } from './orbit'
 import { coordinates } from './geography'
 import { prefetchLandingImagery } from './earth-image'
 import { terrainLayers } from './terrain-layer'
 import { engineLayout } from './engines'
+import { enginePlumes, makePlumeMesh, type VehicleExhaust } from './engine-plume'
 import { createTrajectoryRenderer, type TrajectoryOverlay } from './flight-trajectory'
 import { makeLaunchSteam } from './launch-steam'
 import { createSoftwareRenderer } from './software-renderer'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
-import { dot, cross, hotStageShipThrottle, unit, scale, minus, norm, rad, siteFrame, telemetry, vehicle, type Vector } from './physics'
+import { dot, cross, hotStageShipThrottle, unit, scale, minus, norm, rad, siteFrame, telemetry, turnTowards, vehicle, type Vector } from './physics'
 
 export const cameras = ['Drone', 'Ground', 'Chase', 'Tower', 'Aft', 'Flap', 'Grid fin', 'Staging', 'Nose', 'Sun', 'Moon', 'Broadcast'] as const
 export type CameraView = typeof cameras[number]
@@ -497,62 +498,23 @@ function makeVehicle(software: boolean, kind:Craft['kind']) {
   batch(hardware)
   const glow=new T.Group()
   const makeEmitters=(stage:'ship'|'booster',height:number)=>engineLayout[stage].map(engine=>{
-    const face=add(glow,new T.CircleGeometry(engine.bell*.76,software?8:16),firingCore,engine.x,height-.28,engine.z)
-    face.rotation.x=Math.PI/2
-    const throat=add(glow,new T.CylinderGeometry(engine.bell*.55,engine.bell*.24,engine.bell*1.25,software?6:10,1,true),firingCore,engine.x,height-engine.bell*.79,engine.z)
     const emitter=new T.Group()
-    emitter.add(face,throat)
+    emitter.position.set(engine.x,height,engine.z)
+    const face=add(emitter,new T.CircleGeometry(engine.bell*.76,software?8:16),firingCore,0,-.28,0)
+    face.rotation.x=Math.PI/2
+    add(emitter,new T.CylinderGeometry(engine.bell*.55,engine.bell*.24,engine.bell*1.25,software?6:10,1,true),firingCore,0,-engine.bell*.79,0)
     glow.add(emitter)
     return emitter
   })
   const emitters=makeEmitters(kind==='ship'?'ship':'booster',0)
   const shipEmitters=kind==='stack'?makeEmitters('ship',shipHeight):[]
   stack.add(glow)
-  const flame = new T.Group()
-  const flameMaterial = new T.ShaderMaterial({
-    transparent:true, depthWrite:false, blending:T.AdditiveBlending, side:T.DoubleSide, toneMapped:false,
-    uniforms:{ clock:{value:0}, power:{value:0}, warmth:{value:1}, spread:{value:1}, rings:{value:1} },
-    vertexShader:`varying vec2 vUv; void main(){vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader:`
-    varying vec2 vUv;
-    uniform float clock,power,warmth,spread,rings;
-    ${noise}
-    void main(){
-      float t=1.-vUv.y, x=(vUv.x-.5)*2.;
-      float flow=clock*1.1;
-      float curl=fbm(vec2(x*2.6,t*18.-flow));
-      float tongues=fbm(vec2(x*9.+curl*3.,t*55.-flow*3.2));
-      float sway=(noise(vec2(t*26.-flow,8.))-.5)*.18*smoothstep(.035,.58,t);
-      float axial=1.-smoothstep(.33,.99,t+(curl-.48)*.16);
-      float radius=(.47+spread*(.20+.25*smoothstep(.04,.60,t)))*(.82+curl*.34);
-      float crossSection=abs(x+sway)/radius;
-      float envelope=exp(-crossSection*crossSection*3.2)*(1.-smoothstep(.72,1.16,crossSection));
-      float inner=exp(-crossSection*crossSection*12.);
-      float flare=smoothstep(.20,.77,t);
-      float cellPhase=t*(9.8-1.9*t)-.03*curl;
-      float cell=abs(fract(cellPhase+.04)-.5)*2.;
-      float diamondWidth=.05+.28*cell;
-      float shock=exp(-pow(abs(x+sway)/diamondWidth,2.))*
-        exp(-pow(cell*3.4,2.))*rings*smoothstep(.01,.07,t)*(1.-smoothstep(.49,.86,t));
-      float rim=exp(-pow((abs(x+sway)-diamondWidth)*14.,2.));
-      shock+=.52*rim*rings*(1.-smoothstep(.16,.69,t))*smoothstep(.015,.06,t);
-      float streaks=noise(vec2(x*24.+curl*1.1,t*8.-flow));
-      float root=(1.-smoothstep(.04,.22,t))*(.37+.63*streaks);
-      float rip=clamp(.43+curl*.72+tongues*.52,.0,1.26);
-      vec3 cool=vec3(.55,.50,1.);
-      vec3 warmRim=vec3(1.,.48,.23);
-      vec3 veil=mix(cool,vec3(.91,.48,.71),clamp(flare*.48+(1.-warmth)*.35,0.,1.));
-      veil=mix(veil,warmRim,smoothstep(.28,.90,crossSection)*warmth*(.22+flare*.76));
-      vec3 emission=mix(veil,vec3(.94,.95,1.),clamp(inner*(.18+root*.52)+shock*.95,0.,1.));
-      float alpha=power*axial*(envelope*(.34+.40*rip)*(.72+root*.34)+inner*root*.22+shock*.70);
-      gl_FragColor=vec4(emission,clamp(alpha,0.,1.));
-    }`,
-  })
-  add(flame,new T.PlaneGeometry(2,1),flameMaterial,0,-.5,0)
+  const plumes=software?undefined:makePlumeMesh()
+  if(plumes)stack.add(plumes.mesh)
   const light = new T.PointLight(0xff9868, 0, 140, 1.65)
   light.position.y = -5
-  stack.add(flame,light)
-  return { stack, body, flame, flameMaterial, light, emitters, shipEmitters, surfaces, standardShip, shipPanels, lunarShip }
+  stack.add(light)
+  return { stack, body, plumes, light, emitters, shipEmitters, surfaces, standardShip, shipPanels, lunarShip }
 }
 
 // Continuous opaque liner underneath the imported steel panels and tile mesh.
@@ -776,7 +738,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     renderedClean=clean
     renderedVariant=flight.config.variant
     for(const [kind,stage] of Object.entries(fleets))stage.stack.visible=flight.kind===kind
-    const {stack, flame} = fleets[flight.kind]
+    const {stack} = fleets[flight.kind]
     poseLunarShip(fleets[flight.kind],flight)
     const primary=bodyFor(flight)
     const earthSite=siteFrame(flight.elapsed)
@@ -893,7 +855,6 @@ export function createScene(canvas: HTMLCanvasElement) {
     const switched=prevFlight?.id!==flight.id || prevFlight.kind!==flight.kind || seekingBack
     prevFlight=flight
     const power=flight.throttle
-    flame.visible=power>0
     const duringEntry=flight.kind==='ship'&&(flight.phase==='Atmospheric entry'||flight.phase==='Belly flop')
     const airVelocity=minus(flight.velocity,cross([0,0,primary.rotation],flight.position))
     const airspeed=norm(airVelocity)
@@ -1139,38 +1100,36 @@ export function createScene(canvas: HTMLCanvasElement) {
       plasmaUniforms.eye.value.copy(camera.position).applyQuaternion(stack.quaternion.clone().invert())
     }
     if(trajectory)drawTrajectory(trajectory,flight,camera,frame)
-    const aimPlume=(stage:ReturnType<typeof makeVehicle>,craft:Craft,meters:number)=>{
+    const aimPlume=(stage:ReturnType<typeof makeVehicle>,craft:Craft,meters:number):VehicleExhaust=>{
       const power=craft.throttle
-      stage.flame.visible=power>0
-      const profile=plumeProfile(meters,craft.engineCount,power,craft.kind==='ship')
-      const thrust=craft.thrustDirection??craft.forward
+      const layout=craft.kind==='ship'?'ship':'booster'
+      const active=power>0?(craft.activeEngines??engineLayout[layout].slice(0,craft.engineCount).map((_,i)=>i)):[]
+      // Use simulated gimbal during the flip. Elsewhere, show at most a
+      // few degrees of steering toward the automatic attitude command.
+      const thrust=craft.thrustDirection??(craft.config.mode==='Autopilot'&&power>0
+        ?turnTowards(craft.forward,craft.guidance,rad(6)):craft.forward)
+      const axis=toLocal(thrust).normalize().applyQuaternion(stage.stack.quaternion.clone().invert())
       const upFraction=dot(unit(craft.position),thrust)
       const groundGap=meters+(craft.kind==='stack'&&launchSite?16:0)
-      if(upFraction>.1)profile.length=Math.min(profile.length,Math.max(2,groundGap/upFraction))
-      profile.rings*=smooth(18,74,profile.length)
-      const lateral=camera.position.clone().sub(stage.stack.position).applyQuaternion(stage.stack.quaternion.clone().invert())
-      const axis=toLocal(thrust).normalize().applyQuaternion(stage.stack.quaternion.clone().invert())
-      const gimbal=new T.Quaternion().setFromUnitVectors(UP,axis)
-      lateral.applyQuaternion(gimbal.clone().invert())
-      stage.flame.quaternion.copy(gimbal).multiply(new T.Quaternion().setFromAxisAngle(UP,Math.atan2(lateral.x,lateral.z)))
-      stage.flame.scale.set(profile.width*.66,profile.length,1)
-      stage.flameMaterial.blending=craft.thrustDirection?T.NormalBlending:T.AdditiveBlending
-      const u=stage.flameMaterial.uniforms
-      u.clock.value=craft.elapsed;u.power.value=Math.min(1,(craft.thrustDirection?Math.sqrt(power):power)*1.32);u.warmth.value=profile.warmth;u.spread.value=profile.spread;u.rings.value=profile.rings
-      const active=craft.activeEngines
-      for(const [index,emitter] of stage.emitters.entries())
-        emitter.visible=power>0&&(active?active.includes(index):index<craft.engineCount)
-      const upperLit=hotStageShipThrottle(craft)>0
-      for(const emitter of stage.shipEmitters)emitter.visible=upperLit
-      stage.light.intensity=power*(1300+profile.warmth*1500)
-      return {profile,axis}
+      const room=upFraction>.1?Math.max(1,groundGap/upFraction):Infinity
+      const flip=craft.thrustDirection?1-smooth(.23,.90,dot(unit(craft.position),craft.forward)):0
+      const jets=enginePlumes(layout,active,power,meters,room,axis,0,flip)
+      const upperPower=hotStageShipThrottle(craft)
+      const upperActive=upperPower>0?engineLayout.ship.map((_,i)=>i):[]
+      if(upperActive.length)jets.push(...enginePlumes('ship',upperActive,upperPower,meters,10,UP,vehicle.booster.height,0))
+      for(const [index,emitter] of stage.emitters.entries()){
+        emitter.visible=active.includes(index)
+        emitter.quaternion.setFromUnitVectors(UP,jets.find(jet=>!jet.mixed&&jet.seed===index+1)?.axis??UP)
+      }
+      for(const [index,emitter] of stage.shipEmitters.entries())emitter.visible=upperActive.includes(index)
+      stage.light.intensity=power*(1300+Math.exp(-Math.max(0,meters)/7800)*1500)
+      const exhaust={stage:stage.stack,jets,elapsed:craft.elapsed}
+      stage.plumes?.update(exhaust,camera.position)
+      return exhaust
     }
-    const exhaust=aimPlume(fleets[flight.kind],flight,physicalHeight)
-    const plumes=[{stage:stack,power,...exhaust}]
+    const plumes=[aimPlume(fleets[flight.kind],flight,physicalHeight)]
     if(companion&&companion.kind!=='stack'&&otherStages[companion.kind].stack.visible){
-      const stage=otherStages[companion.kind]
-      const companionExhaust=aimPlume(stage,companion,norm(companion.position)-primary.radius)
-      plumes.push({stage:stage.stack,power:companion.throttle,...companionExhaust})
+      plumes.push(aimPlume(otherStages[companion.kind],companion,norm(companion.position)-primary.radius))
     }
     const renderStart=performance.now()
     if(renderer)planet.update(camera,backdrop)
@@ -1200,6 +1159,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       disposed=true
       if(detailedAsset)disposeModel(detailedAsset)
       scene.traverse(object=>{
+        if(object instanceof T.InstancedMesh)object.dispose()
         if(object instanceof T.Mesh && object.geometry) object.geometry.dispose()
         if(object instanceof T.Mesh && object.material instanceof T.ShaderMaterial) object.material.dispose()
       })

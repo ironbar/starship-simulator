@@ -1,7 +1,8 @@
 import type { QualityLevel } from './scene'
 import * as T from 'three'
 
-import { plumeProfile, smooth } from './flight-effects'
+import { smooth } from './flight-effects'
+import type { EngineJet, VehicleExhaust } from './engine-plume'
 import { earthTileOrder, terrainCoverage, surfaceImagery, bodyImage, earthIndex, sceneImage, scenePixels } from './earth-image'
 import { cloudHeights, sphereRay, type PlanetFrame } from './planet-view'
 const sun = new T.Vector3(.6,.47,.59).normalize()
@@ -362,60 +363,64 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
 
   }
 
-  function drawPlume(stack:T.Group,power:number,axis:T.Vector3,width:number,height:number,camera:T.PerspectiveCamera,profile:ReturnType<typeof plumeProfile>,clock:number) {
-    if(power>0){
-      const base=rotation.copy(stack.position).applyMatrix4(viewProjection)
-      const originX=(base.x*.5+.5)*width,originY=(.5-base.y*.5)*height
-      const startDepth=vertex.copy(stack.position).applyMatrix4(camera.matrixWorldInverse).z
-      const endDepth=vertex.copy(axis).multiplyScalar(-profile.length).applyMatrix4(stack.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z
-      const cutoff=endDepth>-camera.near&&endDepth>startDepth?Math.max(.05,Math.min(1,(-camera.near-startDepth)/(endDepth-startDepth)*.75)):1
-      const tip=vertex.copy(axis).multiplyScalar(-profile.length*cutoff).applyMatrix4(stack.matrixWorld).applyMatrix4(viewProjection)
-      if(base.z>=-1&&base.z<1&&tip.z>=-1&&tip.z<1){
-        const x=(tip.x*.5+.5)*width,y=(.5-tip.y*.5)*height,length=Math.min(height*1.5,Math.hypot(x-originX,y-originY))
-        const cameraDistance=camera.position.distanceTo(stack.position)
-        const spread=Math.max(1,profile.width*height/(1.27*cameraDistance))
-        ctx.save();ctx.translate(originX,originY)
-        ctx.rotate(Math.atan2(y-originY,x-originX)-Math.PI/2)
-        ctx.globalCompositeOperation='lighter'
-        for(let layer=0;layer<5;layer++){
-          const d=spread*(.27+layer*.27)*(.96+.045*Math.sin(clock*43+layer))
-          const intensity=power*(1-layer*.13)
-          const glow=ctx.createLinearGradient(0,0,0,length)
-          glow.addColorStop(0,`rgba(255,249,240,${.26*intensity})`)
-          const warm=profile.warmth>.62
-          glow.addColorStop(.16,`rgba(${warm?216:189},${warm?206:177},255,${.30*intensity})`)
-          glow.addColorStop(.58,`rgba(${warm?255:214},${warm?150:145},${warm?114:227},${.18*intensity})`)
-          glow.addColorStop(1,'rgba(191,115,172,0)')
-          ctx.shadowBlur=spread*(.09+layer*.12)
-          ctx.shadowColor=profile.warmth>.62?'#f5a16f':'#eab7df'
-          ctx.fillStyle=glow
-          ctx.beginPath();ctx.moveTo(-d*.54,0)
-          ctx.bezierCurveTo(-d*.73,length*.19,-d*profile.spread,length*.64,0,length)
-          ctx.bezierCurveTo(d*profile.spread,length*.64,d*.73,length*.19,d*.54,0)
-          ctx.closePath();ctx.fill()
-        }
-        if(length>23&&profile.rings>.08){
-          ctx.shadowBlur=1
-          for(let i=1;i<=5;i++){
-            const y=length*(i*.116+.014)
-            const power=Math.min(1,profile.rings*.56)*(1-i*.15)
-            const cellSize=spread*(.13+i*.029)
-            const l=length*.055
-            const cell=ctx.createRadialGradient(0,y,0,0,y,Math.max(l,cellSize))
-            cell.addColorStop(0,`rgba(255,248,231,${power})`)
-            cell.addColorStop(1,'rgba(255,193,213,0)')
-            ctx.fillStyle=cell
-            ctx.beginPath();ctx.moveTo(0,y-l)
-            ctx.quadraticCurveTo(cellSize*.83,y-l*.15,cellSize,y)
-            ctx.quadraticCurveTo(cellSize*.7,y+l*.14,0,y+l)
-            ctx.quadraticCurveTo(-cellSize*.7,y+l*.14,-cellSize,y)
-            ctx.quadraticCurveTo(-cellSize*.83,y-l*.15,0,y-l)
-            ctx.fill()
-          }
-        }
-        ctx.restore()
+  function drawJet(stage:T.Group,jet:EngineJet,width:number,height:number,camera:T.PerspectiveCamera,clock:number) {
+    if(jet.length<=0)return
+    const origin=rotation.copy(jet.origin).applyMatrix4(stage.matrixWorld)
+    const startDepth=vertex.copy(origin).applyMatrix4(camera.matrixWorldInverse).z
+    if(startDepth>=-camera.near)return
+    const endDepth=vertex.copy(jet.origin).addScaledVector(jet.axis,-jet.length)
+      .applyMatrix4(stage.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z
+    const cutoff=endDepth>-camera.near&&endDepth>startDepth?
+      Math.max(.02,(-camera.near-startDepth)/(endDepth-startDepth)*.75):1
+    const tip=vertex.copy(jet.origin).addScaledVector(jet.axis,-jet.length*cutoff)
+      .applyMatrix4(stage.matrixWorld).applyMatrix4(viewProjection)
+    const distance=camera.position.distanceTo(origin)
+    const base=origin.applyMatrix4(viewProjection)
+    if(base.z< -1||base.z>=1||tip.z< -1||tip.z>=1)return
+    const dx=(tip.x-base.x)*width*.5,dy=(base.y-tip.y)*height*.5
+    const length=Math.min(height*1.5,Math.hypot(dx,dy))
+    if(length<.5)return
+    const spread=jet.width*height/(2*distance*Math.tan(T.MathUtils.degToRad(camera.fov/2)))
+    const flicker=.89+.11*Math.sin(clock*41+jet.seed*2.2)
+    ctx.save()
+    ctx.translate((base.x*.5+.5)*width,(.5-base.y*.5)*height)
+    ctx.rotate(Math.atan2(dy,dx)-Math.PI/2)
+    for(let layer=0;layer<2;layer++){
+      const halfWidth=Math.max(.36,spread*(layer===0?.55:.23))*flicker
+      const alpha=jet.power*(layer===0?.54:.88)
+      const glow=ctx.createLinearGradient(0,0,0,length)
+      glow.addColorStop(0,jet.mixed?'transparent':`rgba(255,247,255,${alpha})`)
+      if(layer===1)glow.addColorStop(.11,`rgba(250,230,255,${alpha*.91})`)
+      glow.addColorStop(.22,`rgba(203,159,255,${alpha*.92})`)
+      glow.addColorStop(.57,`rgba(255,137,207,${alpha*.62})`)
+      glow.addColorStop(.85,`rgba(255,${113+Math.round(50*jet.warmth)},123,${alpha*.22})`)
+      glow.addColorStop(1,'transparent')
+      ctx.fillStyle=glow
+      ctx.beginPath()
+      ctx.moveTo(-halfWidth*.65,0)
+      ctx.bezierCurveTo(-halfWidth*.43,length*.18,-halfWidth*1.43,length*.72,0,length)
+      ctx.bezierCurveTo(halfWidth*1.43,length*.72,halfWidth*.43,length*.18,halfWidth*.65,0)
+      ctx.fill()
+    }
+    const spacing=length/Math.max(1,jet.cells*cutoff)
+    if(jet.rings>.08&&spacing>3&&spread>1.2){
+      for(let i=0;i<Math.min(6,jet.cells*cutoff*.74);i++){
+        const y=(i+.54)*spacing, cellWidth=spread*(.32+i*.027)
+        const hot=jet.power*jet.rings*(.85-i*.10)
+        const glow=ctx.createLinearGradient(0,y-spacing*.4,0,y+spacing*.4)
+        glow.addColorStop(0,'transparent')
+        glow.addColorStop(.5,`rgba(255,233,255,${hot})`)
+        glow.addColorStop(1,'transparent')
+        ctx.fillStyle=glow
+        ctx.beginPath()
+        ctx.moveTo(0,y-spacing*.4)
+        ctx.lineTo(cellWidth,y)
+        ctx.lineTo(0,y+spacing*.4)
+        ctx.lineTo(-cellWidth,y)
+        ctx.fill()
       }
     }
+    ctx.restore()
   }
 
   function drawSprites(points:T.Sprite[],width:number,height:number,camera:T.PerspectiveCamera){
@@ -453,7 +458,7 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
     backdropChanged() { return imageDirty },
     setPixelRatio(value:number) { pixelRatio = Math.min(value, 1.25) },
     setSize(width:number,height:number) { canvas.width=Math.floor(width*pixelRatio); canvas.height=Math.floor(height*pixelRatio) },
-    render(camera:T.PerspectiveCamera, pad:T.Group, smoke:T.Sprite[], planet:PlanetFrame,terrain:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>[],plumes:{stage:T.Group;power:number;axis:T.Vector3;profile:ReturnType<typeof plumeProfile>}[],quality:QualityLevel,clock:number) {
+    render(camera:T.PerspectiveCamera, pad:T.Group, smoke:T.Sprite[], planet:PlanetFrame,terrain:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>[],plumes:VehicleExhaust[],quality:QualityLevel,clock:number) {
       const width=canvas.width, height=canvas.height
       camera.updateMatrixWorld()
       pad.updateMatrixWorld(true)
@@ -489,7 +494,7 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
             drawPhoto(image,cityUV,p[a],p[a+1],p[b],p[b+1],p[c],p[c+1],.94)
         }
       }
-      for(const {stage,power,axis,profile} of plumes)drawPlume(stage,power,axis,width,height,camera,profile,clock)
+      for(const {stage,jets,elapsed} of plumes)for(const jet of jets)drawJet(stage,jet,width,height,camera,elapsed)
       drawSprites(smoke,width,height,camera)
     },
   }
