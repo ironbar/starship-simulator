@@ -2,6 +2,8 @@
 
 A continuous browser sandbox for Starship Block 1 and Super Heavy. Fly from Starbase to Earth orbit, catch the booster, launch tankers, and use the propellant you transfer to explore further. The same simulation runs in the background while you switch spacecraft, cameras, or maps.
 
+https://ironbar.github.io/starship-simulator/
+
 ## Start a mission
 
 1. Select **Start countdown** with **Autopilot** enabled by default to watch a nominal mission. **Broadcast** is the default camera. It follows actual Super Heavy ignition events during recovery. **Aft** shows the active nozzle cluster, and **Sun** and **Moon** point at the simulated sky objects when they are above the limb. The maximum time setting automatically slows near critical events.
