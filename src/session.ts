@@ -272,7 +272,7 @@ function atmosphericApproach(craft:Craft,body:Body,time:number,goal:Extract<Goal
   const horizontal=unit(tangent(belly,frame.up))
   const bodyAxis=norm(horizontal)>.5?horizontal:unit(tangent(unit(error),frame.up))
   const target=height>24000||speed>620?unit(plus(belly,scale(direction,.38))):unit(plus(bodyAxis,scale(unit(lift),.28)))
-  return {target,throttle:0,engines:3,phase:height>24000&&speed>750?'Atmospheric entry':'Belly flop',lift}
+  return {target,throttle:0,engines:3,phase:height>120000?'Deorbit coast':height>24000&&speed>750?'Atmospheric entry':'Belly flop',lift}
 }
 
 function upperAscent(craft:Craft,body:Body) {

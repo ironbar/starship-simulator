@@ -272,8 +272,10 @@ function makeCondensationSheath() {
         vec2 v=vec2(radial.x*3.+radial.y*1.5,point.y*.48+clock*5.+radial.y*2.5);
         float curl=fbm(v);
         float ribbon=fbm(vec2(radial.y*10.+radial.x*4.,point.y*.15+clock*1.7)+curl);
-        float coverage=smoothstep(.01,.23,t)*(1.-smoothstep(.35,.76,t));
-        float edge=smoothstep(.04,.49,dot(normalize(eye-point),n));
+        float ragged=t+(ribbon-.5)*.23;
+        float coverage=smoothstep(.01,.17,ragged)*(1.-smoothstep(.35,.89,ragged));
+        float facing=abs(dot(normalize(eye-point),n));
+        float edge=.40+.60*(1.-smoothstep(.15,.94,facing));
         float density=smoothstep(.33,.72,curl*.74+ribbon*.44)*coverage*edge;
         vec3 color=mix(vec3(.70,.80,.88),vec3(.99,.98,.95),.55+.45*dot(n,sun));
         gl_FragColor=vec4(color,density*power*.88);
@@ -318,10 +320,10 @@ function makePlasmaSheath(){
         float front=smoothstep(-.32,.65,incidence);
         float coverage=smoothstep(.0,2.,point.y)*(1.-smoothstep(48.5,51.,point.y));
         float band=pow(max(0.,lip*front),1.05);
-        float white=clamp(band*(.58+turbulence*.71),0.,1.);
+        float white=clamp((band+.22*front)*(.55+turbulence*.78)*power,0.,1.);
         vec3 hue=mix(vec3(.99,.085,.065),vec3(1.,.48,.16),front);
         hue=mix(hue,vec3(1.,.90,.73),smoothstep(.54,.97,white));
-        float alpha=coverage*power*(.09+.74*lip)*front*(.26+.75*turbulence)*(.48+.75*low);
+        float alpha=coverage*power*(.20+.74*lip)*front*(.26+.75*turbulence)*(.48+.75*low);
         gl_FragColor=vec4(hue,alpha);
       }`,
   })
@@ -523,9 +525,11 @@ function makeVehicle(software: boolean, kind:Craft['kind']) {
       float flare=smoothstep(.20,.77,t);
       float cellPhase=t*(9.8-1.9*t)-.03*curl;
       float cell=abs(fract(cellPhase+.04)-.5)*2.;
-      float diamondWidth=.12+.17*cell;
+      float diamondWidth=.05+.28*cell;
       float shock=exp(-pow(abs(x+sway)/diamondWidth,2.))*
         exp(-pow(cell*3.4,2.))*rings*smoothstep(.01,.07,t)*(1.-smoothstep(.49,.86,t));
+      float rim=exp(-pow((abs(x+sway)-diamondWidth)*14.,2.));
+      shock+=.52*rim*rings*(1.-smoothstep(.16,.69,t))*smoothstep(.015,.06,t);
       float streaks=noise(vec2(x*24.+curl*1.1,t*8.-flow));
       float root=(1.-smoothstep(.04,.22,t))*(.37+.63*streaks);
       float rip=clamp(.43+curl*.72+tongues*.52,.0,1.26);
@@ -671,6 +675,18 @@ export function createScene(canvas: HTMLCanvasElement) {
   })
   const steamVolume=renderer?makeLaunchSteam():undefined
   if(steamVolume)scene.add(steamVolume)
+  const waterJets=new T.Group()
+  const jetMaterial=new T.MeshBasicMaterial({color:0xc4e5ec,transparent:true,opacity:0,depthWrite:false})
+  for(let outlet=0;outlet<8;outlet++){
+    const angle=outlet*Math.PI/4
+    const points=Array.from({length:13},(_,i)=>{
+      const t=i/12
+      const radius=3.6+18*t
+      return new T.Vector3(Math.cos(angle)*radius,.7+15*t-12*t*t,Math.sin(angle)*radius)
+    })
+    waterJets.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points),16,.27,5,false),jetMaterial))
+  }
+  scene.add(waterJets)
   const droplet=waterDropletTexture()
   const delugeGlow=new T.Sprite(new T.SpriteMaterial({map:cloud,color:delugeAmber,transparent:true,
     depthWrite:false,blending:T.AdditiveBlending,opacity:0}))
@@ -902,12 +918,18 @@ export function createScene(canvas: HTMLCanvasElement) {
         .addScaledVector(wakeSide,Math.sin(index*2.4)*(shock?3:4+8*streak))
       sprite.scale.set(shock?12+age*7:19+streak*52,shock?5.6+age*2.8:4.6+10*streak,1)
       sprite.material.color.set(shock?(index%3===0?0xffdaaa:0xff712c):age<.24?0xffaa6a:age<.62?0xff4f27:0xa5164f)
-      sprite.material.opacity=heat*(shock?.32:.19)*(1-age)**.94
+      sprite.material.opacity=heat*(shock?.23:.11)*(1-age)**.94
       sprite.renderOrder=4
     }
     const padScene=flight.kind==='stack'&&launchSite&&physicalHeight<3400
     const spray=sprayPressure(prep.t)
     const impingement=padScene?power*spray*(1-smooth(25,95,physicalHeight)):0
+    waterJets.visible=padScene&&spray>.01
+    if(waterJets.visible){
+      waterJets.position.copy(padPosition)
+      waterJets.scale.set(.70+.30*spray,spray, .70+.30*spray)
+      jetMaterial.opacity=spray*(.46-.24*impingement)
+    }
     delugeGlow.visible=impingement>.005
     delugeGlow.position.copy(padPosition).add(effectPosition.set(1.5,4,1.8))
     delugeGlow.scale.set(28+impingement*16,10+impingement*9,1)
@@ -920,7 +942,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       steamVolume.position.copy(padPosition)
       const uniforms=steamVolume.material.uniforms
       uniforms.time.value=prep.t
-      uniforms.amount.value=amount*(.48+.52*smooth(-1.68,.9,prep.t))
+      uniforms.amount.value=amount*(.045+.955*smooth(-1.65,2.4,prep.t))
       uniforms.heat.value=impingement
       uniforms.samples.value=level==='Low'?14:level==='Medium'?21:28
       uniforms.sun.value.copy(sunVector)
@@ -960,11 +982,13 @@ export function createScene(canvas: HTMLCanvasElement) {
         const pressure=padScene?sprayPressure(birth):0
         sprite.visible=pressure>.02
         if(!sprite.visible)continue
-        const angle=seed*2.399963
-        const distance=3.6+(8+random(9)*21)*seconds
-        const height=.7+(13+random(3)*9)*seconds-10.8*seconds*seconds
+        // Fixed outlets keep each fan anchored as individual droplets cycle.
+        const angle=(seed%8)*Math.PI/4+(random(9)-.5)*(.10+.18*age)
+        const distance=3.6+(13+random(9)*14)*seconds*Math.sqrt(pressure)
+        const height=.7+(12+random(3)*6)*seconds*Math.sqrt(pressure)-10.8*seconds*seconds
+        if(height<0){sprite.visible=false;continue}
         sprite.position.copy(padPosition).add(effectPosition.set(Math.cos(angle)*distance,height,Math.sin(angle)*distance))
-        sprite.scale.set(.4+age*.82,3.3+age*2.3,1)
+        sprite.scale.set(.28+age*.9,2.6-age*1.3,1)
         sprite.material.rotation=-Math.cos(angle)*(age*.85+.24)
         sprite.material.color.set('#d4efff')
         sprite.material.opacity=pressure*.63*(1-smooth(.55,1,age))
@@ -975,12 +999,12 @@ export function createScene(canvas: HTMLCanvasElement) {
         const p=(fxTime*(.47+random(4)*.055)+seed*.618034)%1
         const level=[33,55,68,86,101][seed%5]
         const side=seed%5<=2?1:-1
-        const stream=2.65+random(6)*1.6
+        const stream=4.0+random(6)*.55
         effectPosition.set(side*(stream+6.4*p)+p*p*13.4,level-8.4*p-17*p*p,2.9+random(5)*1.1+p*(3.6+random(3)*6))
         if(prep.t>=0)sprite.position.copy(effectPosition.applyQuaternion(stack.quaternion))
         else sprite.position.copy(padPosition).add(effectPosition.setY(effectPosition.y+16))
         const size=3.8+p*(10+random(9)*10)
-        sprite.scale.set(size*.86,size*(1.25+random(12)*.65),1)
+        sprite.scale.set(size*(.52+.58*p),size*(1.10+random(12)*.45),1)
         sprite.material.rotation=(random(14)-.5)*.74
         sprite.material.color.set('#f2f8ff')
         sprite.material.opacity=power*(seed%3===0?.63:.86)*smooth(0,.09,p)*(1-smooth(.58,1,p))
@@ -992,7 +1016,7 @@ export function createScene(canvas: HTMLCanvasElement) {
         const birth=prep.t-seconds
         const pressure=padScene?sprayPressure(birth):0
         const impact=flight.ignitionTime>0?(1-smooth(5,12,birth))*smooth(-1.68,-.36,birth):0
-        const vapor=pressure*(.47+impact*.53)
+        const vapor=pressure*(.08+impact*.92)
         sprite.visible=vapor>.013
         if(!sprite.visible)continue
         const speed=(5.3+random(12)*13.8)*(1+impact*1.63)
@@ -1154,6 +1178,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       plasma.forEach(sprite=>sprite.material.dispose())
       vaporMaps.forEach(texture=>texture.dispose())
       droplet.dispose()
+      jetMaterial.dispose()
       delugeGlow.material.dispose()
       stagingExhaust.forEach(sprite=>sprite.material.dispose())
       for(const tile of terrain){tile.mesh.material.map?.dispose();tile.mesh.material.dispose()}
