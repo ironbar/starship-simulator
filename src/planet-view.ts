@@ -102,7 +102,7 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
     depthTest:false,depthWrite:false,toneMapped:false,
     uniforms:{
       uEye:{value:new T.Vector3()},uView:{value:new T.Matrix3()},uBasis:{value:new T.Matrix3()},
-      uAspect:{value:1},uTan:{value:.34},uRadius:{value:1},uEarth:{value:1},uAtmos:{value:1},uLunar:{value:0},uMars:{value:0},
+      uHeight:{value:0},uAspect:{value:1},uTan:{value:.34},uRadius:{value:1},uEarth:{value:1},uAtmos:{value:1},uLunar:{value:0},uMars:{value:0},
       uSun:{value:new T.Vector3()},uMoon:{value:new T.Vector3()},uMoonRadius:{value:0},uSurface:{value:new T.Color()},
       uMap:{value:map('earth').texture},uCloud:{value:map('weather').texture},uLunarMap:{value:map('moon').texture},uBodyMap:surfaceDetail,
       uCloudDetail:{value:map('orbitCloudDetail').texture},uCloudDetailReady:map('orbitCloudDetail').ready,
@@ -118,7 +118,7 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
       varying vec2 screen;
       uniform mat3 uView,uBasis;
       uniform vec3 uEye,uSurface,uSun,uMoon;
-      uniform float uRadius,uEarth,uAtmos,uLunar,uMars,uAspect,uTan,uMoonRadius,uSolarBody;
+      uniform float uRadius,uHeight,uEarth,uAtmos,uLunar,uMars,uAspect,uTan,uMoonRadius,uSolarBody;
       uniform float uMapReady,uWeatherReady,uLunarReady,uBodyReady,uCloudDetailReady;
       uniform sampler2D uMap,uCloud,uCloudDetail,uLunarMap,uBodyMap;
       ${terrainCoverage.map((_,i)=>`uniform sampler2D tile${i}; uniform vec4 bounds${i}; uniform float feather${i},range${i},ready${i};`).join(String.fromCharCode(10))}
@@ -128,7 +128,8 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
         vec2 uv=(location-bounds.xy)/span;
         float edge=min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y));
         if(edge<=0.)return base;
-        return mix(base,textureGrad(map,uv,dx/span,dy/span).rgb,smoothstep(0.,feather,edge)*weight);
+        vec4 photo=textureGrad(map,uv,dx/span,dy/span);
+        return mix(base,photo.rgb,smoothstep(0.,feather,edge)*weight*photo.a);
       }
       vec2 wrapped(vec2 delta){
         delta.x-=floor(delta.x+.5);
@@ -187,9 +188,15 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
       void main(){
         vec3 ray=normalize(uView*vec3(screen.x*uAspect*uTan,screen.y*uTan,-1.));
         vec3 up=normalize(uEye);
-        float altitude=max(0.,(length(uEye)-1.)*uRadius);
-        float t=hit(ray,1.);
+        float altitude=max(0.,uHeight);
         float beta=dot(ray,up);
+        // The near root loses precision at launch-pad altitude if it is computed
+        // by subtracting two nearly equal numbers. Factor the surface clearance.
+        float heightRatio=uHeight/uRadius;
+        float c=heightRatio*(2.+heightRatio);
+        float b=dot(uEye,ray);
+        float discriminant=b*b-c;
+        float t=discriminant>=0.&&b<0.?c/(-b+sqrt(discriminant)):-1.;
         float solar=dot(up,uSun);
         float alignment=dot(ray,uSun);
         float air=uAtmos*exp(-altitude/mix(13800.,10600.,uMars))*mix(1.,.70,uMars);
@@ -360,7 +367,9 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
     update(camera:T.PerspectiveCamera,frame:PlanetFrame) {
       camera.updateMatrixWorld()
       const u=material.uniforms
-      u.uEye.value.copy(camera.position).sub(frame.center).multiplyScalar(1/frame.radius)
+      u.uEye.value.copy(camera.position).sub(frame.center)
+      u.uHeight.value=u.uEye.value.length()-frame.radius
+      u.uEye.value.multiplyScalar(1/frame.radius)
       if(frame.earth){
         map('earth').load();map('weather').load()
         eye.copy(u.uEye.value).applyMatrix3(frame.basis).normalize()

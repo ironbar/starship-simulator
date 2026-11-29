@@ -4,6 +4,7 @@ const urls={
   weather:new URL('./assets/earth/weather.webp',import.meta.url).href,
   coast:new URL('./assets/earth/boca-chica.webp',import.meta.url).href,
   region:new URL('./assets/earth/south-texas.webp',import.meta.url).href,
+  pad:new URL('./assets/earth/starbase-pad.webp',import.meta.url).href,
   aerial:new URL('./assets/earth/starbase-aerial.webp',import.meta.url).href,
   mars:new URL('./assets/earth/mars.webp',import.meta.url).href,
   moon:new URL('./assets/earth/moon.webp',import.meta.url).href,
@@ -40,6 +41,7 @@ export const terrainCoverage:readonly EarthTile[]=[
   {key:'region',west:-98.356,east:-95.956,south:24.797,north:27.197,feather:.22,range:175000},
   {key:'coast',west:-97.35,east:-96.962,south:25.803,north:26.191,feather:.24,range:53000},
   {key:'aerial',west:-97.182,east:-97.13,south:25.973,north:26.025,feather:.24,range:9300},
+  {key:'pad',west:-97.169,east:-97.142,south:25.988,north:26.009,feather:.20,range:4300},
 ]
 
 export function bodyImage(body:string):SceneImage|undefined {

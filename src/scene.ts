@@ -37,46 +37,6 @@ float fbm(vec2 p) {
   return v+.032*noise(p*2.02);
 }
 `
-const commonVertex = `
-varying vec3 vWorld;
-void main() {
-  vWorld=(modelMatrix*vec4(position,1.)).xyz;
-  gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
-}`
-
-function makeTerrain() {
-  const material=new T.ShaderMaterial({
-    transparent:true, depthWrite:false,
-    uniforms:{uSun:{value:sunVector},uOrigin:{value:new T.Vector3()},uOpacity:{value:1}},
-    vertexShader:commonVertex,
-    fragmentShader:`
-    varying vec3 vWorld;
-    uniform vec3 uSun,uOrigin;
-    uniform float uOpacity;
-    ${noise}
-    void main(){
-      vec2 p=(vWorld-uOrigin).xz;
-      float meters=length(vWorld-cameraPosition);
-      float blend=(1.-smoothstep(350.,980.,meters))*(1.-smoothstep(180.,360.,length(p)));
-      if(blend<.004)discard;
-      float scrub=fbm(p*.033);
-      float grain=fbm(p*.68);
-      vec3 clay=mix(vec3(.19,.155,.108),vec3(.43,.385,.28),scrub*.75+grain*.30);
-      vec3 soil=mix(clay,vec3(.21,.25,.12),smoothstep(.49,.73,scrub)*.81);
-      float apron=1.-smoothstep(26.,34.,max(abs(p.x-14.)*.72,abs(p.y)));
-      float road=(1.-smoothstep(3.6,5.1,abs(p.y-62.))) * (1.-smoothstep(145.,210.,abs(p.x)));
-      float seams=(1.-smoothstep(.013,.03,min(abs(fract(p.x/5.)-.5),abs(fract(p.y/5.)-.5))));
-      vec3 paving=vec3(.28,.285,.283)*(grain*.26+.84)*(1.-seams*.16);
-      vec3 color=mix(soil,paving,max(apron,road));
-      color*=.18+.82*smoothstep(-.13,.37,uSun.y);
-      gl_FragColor=vec4(color,blend*uOpacity);
-    }`,
-  })
-  const ground=new T.Mesh(new T.PlaneGeometry(850,850),material)
-  ground.renderOrder=-2;ground.rotation.x=-Math.PI/2
-  return ground
-}
-
 const steel = new T.MeshStandardMaterial({ color: 0xb8bdc1, metalness: .85, roughness: .3 })
 const rim = new T.MeshStandardMaterial({ color: 0x7c8994, metalness: .66, roughness: .42 })
 const shield = new T.MeshStandardMaterial({ color: 0x2c303a, metalness: .23, roughness: .68 })
@@ -629,7 +589,6 @@ export function createScene(canvas: HTMLCanvasElement) {
   }
   const camera = new T.PerspectiveCamera(39, 1, .5, 150_000)
 
-  const ground = makeTerrain()
   const {pad,arms,floodlight}=makePad()
   const recoveryTower=makePad(true)
   pad.add(recoveryTower.pad)
@@ -696,7 +655,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     room.dispose()
     pmrem.dispose()
   }
-  scene.add(ground, pad, ...Object.values(fleets).map(v=>v.stack), ...Object.values(otherStages).map(v=>v.stack))
+  scene.add(pad, ...Object.values(fleets).map(v=>v.stack), ...Object.values(otherStages).map(v=>v.stack))
   const sun = new T.DirectionalLight(0xffbf93, 4.15)
   sun.position.copy(sunVector).multiplyScalar(400)
   const softbox = new T.DirectionalLight(0xb9d7ff, .85)
@@ -839,11 +798,6 @@ export function createScene(canvas: HTMLCanvasElement) {
     stack.position.set(0,0,0)
     stack.quaternion.setFromUnitVectors(UP,toLocal(flight.forward).normalize())
     stack.rotateY(flight.roll)
-    ground.position.copy(padPosition)
-    ground.position.y-=.15
-    ground.material.uniforms.uOrigin.value.copy(padPosition)
-    ground.visible=launchSite && physicalHeight<950
-    ground.material.uniforms.uOpacity.value=1-smooth(360,950,physicalHeight)
     const location=coordinates(flight.position,primary.rotation,flight.elapsed)
     for(const tile of terrain){
       const region=tile.region

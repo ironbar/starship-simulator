@@ -173,7 +173,7 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
     const p=image.data
     for(let i=0;i<channels;i++)out[i]=(p[a+i]*(1-f)+p[b+i]*f)*(1-g)+(p[c+i]*(1-f)+p[d+i]*f)*g
   }
-  const sampleColor=new Float32Array(3)
+  const sampleColor=new Float32Array(4)
   const wrap=(u:number)=>u-Math.floor(u)
   function orbitalCloudSample(photo:ImageData,x:number,y:number,z:number,frequency:number,storm:number,high:boolean){
     const sx=Math.abs(x)**5,sy=Math.abs(y)**5,sz=Math.abs(z)**5
@@ -216,7 +216,7 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
     const subLongitude=Math.atan2(fy,fx)*degrees,subLatitude=Math.asin(Math.max(-1,Math.min(1,fz/radial)))*degrees
     const radiusOfView=Math.acos(Math.min(1,planet.radius/radial))*degrees+.04
     const layers=planet.earth?[...regionalEarthTiles(subLatitude,subLongitude),...terrainCoverage]
-      .filter(layer=>subLatitude>=layer.south-radiusOfView&&subLatitude<=layer.north+radiusOfView&&
+      .filter(layer=>(layer.range===0||heightAbove<layer.range)&&subLatitude>=layer.south-radiusOfView&&subLatitude<=layer.north+radiusOfView&&
         subLongitude>=layer.west-radiusOfView*1.5&&subLongitude<=layer.east+radiusOfView*1.5)
       .map(layer=>({...layer,photo:scenePixels(layer.key,imageLoaded)})):[]
     const {x:sx,y:sy,z:sz}=planet.sun
@@ -269,8 +269,8 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
           for(const tile of layers){
             if(!tile.photo||lon<=tile.west||lon>=tile.east||lat<=tile.south||lat>=tile.north)continue
             const u=(lon-tile.west)/(tile.east-tile.west),v=(tile.north-lat)/(tile.north-tile.south)
-            sample(tile.photo,u,v,sampleColor,3,false)
-            const strength=smooth(0,tile.feather,Math.min(u,v,1-u,1-v))*(tile.range===0?1:1-smooth(tile.range*.43,tile.range,t))
+            sample(tile.photo,u,v,sampleColor,4,false)
+            const strength=sampleColor[3]/255*smooth(0,tile.feather,Math.min(u,v,1-u,1-v))*(tile.range===0?1:1-smooth(tile.range*.43,tile.range,t))
             r+=(sampleColor[0]-r)*strength;g+=(sampleColor[1]-g)*strength;bl+=(sampleColor[2]-bl)*strength
           }
           if(bl>r+6&&r<45){r+=1.5;g+=5.5;bl+=12}
