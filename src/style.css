@@ -177,6 +177,7 @@ button svg { flex-shrink: 0; }
 .session b { color: var(--accent); }
 .hud-hidden .stage { height: calc(100dvh - 105px); min-height: 400px; }
 dialog { color: #eff1f4; background: #151923; border: 1px solid #ffffff30; border-radius: 10px; width: min(calc(100% - 28px), 505px); padding: 0; box-shadow: 0 15px 75px #0009; }
+dialog { max-height:calc(100dvh - 24px); overflow-y:auto; overscroll-behavior:contain; }
 dialog::backdrop { background: #080b13a8; backdrop-filter: blur(4px); }
 .modal-content { padding: 20px; }
 .modal-head { display:flex; align-items:center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
@@ -453,30 +454,95 @@ kbd { display: inline-block; border: 1px solid #ffffff2b; background: #0f131b; b
 .view-flight .mission { margin-top:-24px; }
 .view-flight .hud-hidden .scene-bottom { bottom:15px; }
 
-@media(max-width:690px){
-  .view-flight .stage { height:764px; min-height:0; }
-  .view-flight .world,.view-flight .scene-shade { height:440px; }
-  .view-flight .mission { top:435px; margin-top:0; }
-  .view-flight .scene-bottom { top:272px; bottom:auto; }
-  .view-flight .telemetry { position:absolute; z-index:1; top:451px; left:8px; right:8px; height:107px; margin:0; transform:translateY(-100%); min-height:105px; padding:0 5px; }
-  .view-flight .instruments { display:grid; grid-template-columns:45px minmax(90px,1fr) minmax(99px,.9fr) 39px; min-height:94px; }
+@media (max-width: 690px), (max-width: 1024px) and (orientation: portrait), (max-width: 950px) and (max-height: 500px) {
+  .view-flight {
+    --scene-height: clamp(220px, 40svh, 455px);
+    --camera-controls-height: 58px;
+    --mobile-telemetry-height: 106px;
+  }
+  .view-flight .deck { position: relative; padding: 8px; gap: 8px; }
+  .view-flight .stage {
+    height: auto; min-height: 0; background: #101620; border-radius: 8px;
+    padding-top: calc(var(--scene-height) + var(--camera-controls-height) + var(--mobile-telemetry-height));
+  }
+  .view-flight .world, .view-flight .scene-shade { height: var(--scene-height); }
+  .view-flight .scene-shade { background: linear-gradient(0deg,#080e17a8,transparent 25%); }
+  .view-flight .world { touch-action:pan-y; }
+  .view-flight .mission, .view-flight .mission:has(.advanced-options) {
+    position: relative; inset: auto; transform: none; margin: 0 auto; width: min(100%, 540px); padding: 10px 12px 14px;
+  }
+  .view-flight .mission h1 { font-size: clamp(36px,8vw,54px); white-space: normal; }
+  .view-flight .coordinates { margin-bottom: 12px; }
+  .view-flight .setup { padding: 12px; }
+  .view-flight .status-tag { white-space:normal; text-align:right; }
+  .view-flight .scene-bottom {
+    top: var(--scene-height); bottom: auto; left: 8px; right: 8px;
+    min-height: var(--camera-controls-height); align-items: center; justify-content: end;
+  }
+  .view-flight .source { display: none; }
+  .view-flight .view-tools { align-items: center; min-width: 0; gap: 4px; }
+  .view-flight .view-tools .icon-button { width: 44px; height: 44px; }
+  .view-flight .camera-button, .view-flight .view-tools .warp-select { min-height: 44px; }
+  .view-flight .telemetry {
+    position: absolute; z-index: 1;
+    top: calc(9px + var(--scene-height) + var(--camera-controls-height));
+    left: 9px; right: 9px; height: var(--mobile-telemetry-height); min-height: 0;
+    margin: 0; transform: none; padding: 0 5px;
+    background: #0b131e; border-radius: 0;
+  }
+  .view-flight .instruments { display: grid; grid-template-columns: 45px minmax(84px,1fr) minmax(96px,.8fr) 39px; min-height: 85px; }
   .view-flight .engines,.view-flight .gauges,.view-flight .ship-instrument,.view-flight .timing { grid-row:1; width:auto; min-height:0; }
   .view-flight .engines { grid-column:1; }
-  .view-flight .timing { grid-column:2; padding:0 2px; }
-  .view-flight .gauges { grid-column:3; }
-  .view-flight .ship-instrument { grid-column:4; }
-  .view-flight .gauges .dial { width:49px; }
+  .view-flight .timing { grid-column:2; padding:0 2px; min-width:0; }
+  .view-flight .gauges { grid-column:3; gap: 2px; }
+  .view-flight .ship-instrument { grid-column:4; padding: 0; }
+  .view-flight .gauges .dial { width: clamp(48px,9vw,65px); }
   .view-flight .engine-diagram { width:31px; }
-  .view-flight .instruments .engine h2 {font-size:6px;}
-  .view-flight .timer { font-size:clamp(15px,5vw,25px); gap:3px; }
-  .view-flight .timer>span {font-size:10px;}
-  .view-flight .dial-info strong { font-size:12px; }
-  .view-flight .broadcast-event span,.view-flight .broadcast-flight-name { font-size:6.5px; }
-  .view-flight .telemetry-bottom { display:none; }
-  .view-flight .telemetry-top { right:4px; top:-10px; }
-  .view-flight .stage:has(.advanced-options){height:920px;}
-  .view-flight.hud-cinematic .stage,.view-flight.hud-hidden .stage { height:440px; }
-  .view-flight.hud-cinematic .scene-bottom{top:272px;bottom:auto;}
+  .view-flight .instruments .engine h2 { font-size:7px; }
+  .view-flight .timer { font-size:clamp(18px,5vw,34px); gap:3px; }
+  .view-flight .timer > span { font-size:10px; }
+  .view-flight .dial-info strong { font-size:clamp(12px,3vw,17px); }
+  .view-flight .broadcast-event span,.view-flight .broadcast-flight-name { font-size:clamp(7px,1.4vw,9px); }
+  .view-flight .telemetry-bottom { display:flex; min-height:21px; font-size:8px; }
+  .view-flight .telemetry-top { display:none; }
+  .view-flight .flight-summary { display:none; }
+  .view-flight.hud-cinematic { --scene-height: clamp(220px, 67svh, 700px); }
+  .view-flight.hud-hidden .stage { padding-top:0; height:max(220px,calc(100svh - 87px)); }
+  .view-flight.hud-hidden .world { height:100%; }
+  .view-flight.reviewing .replay-console { margin:0; width:100%; }
+  .view-flight.on-pad.hud-full .stage { padding-top: calc(var(--scene-height) + var(--camera-controls-height)); }
+  .view-flight.on-pad.hud-full .telemetry { position:relative; inset:auto; flex:none; border-radius:8px; }
+  .view-flight .camera-menu { max-height:min(210px,calc(var(--scene-height) - 50px)); }
+  .map-strip > div { flex-wrap:wrap; }
+}
+@media (max-width: 690px) {
+  .topbar nav button { width:44px; min-height:44px; }
+  .header-right .icon-button { width:40px; height:44px; }
+  .brand { font-size:16px; letter-spacing:.06em; }
+  .brand span { letter-spacing:.12em; }
+  .brand-mark { display:none; }
+  .view-flight .zoom-commands { gap:4px; }
+  .view-flight .view-tools { flex-wrap:wrap; justify-content:end; }
+  .field select, .field input[type=number], .operation-fields input[type=number] { font-size:16px; }
+  .field select, .field input[type=number], .training-link, .flight-actions button, .touch-flight button { min-height:44px; }
+}
+@media (max-width: 480px) {
+  .view-flight.in-flight, .view-flight.on-pad { --camera-controls-height: 102px; }
+}
+@media (max-width: 950px) and (max-height: 500px) {
+  .topbar { padding-inline: 14px; grid-template-columns: auto minmax(0,1fr) auto; }
+  .topbar nav { justify-content:center; gap:clamp(4px,1.4vw,14px); }
+  .header-right { gap:6px; }
+  .online { display:none; }
+  .view-map .deck { padding:8px; }
+  .view-map .map-stage { height: max(220px,62svh); min-height:0; }
+  .view-map .instruments { grid-template-columns: minmax(90px,1fr) minmax(175px,2fr) minmax(125px,1fr) minmax(70px,.7fr); }
+}
+@media (max-width: 340px) {
+  .topbar { padding-inline:7px; }
+  .topbar nav button, .header-right .icon-button { width:36px; }
+  .view-flight .camera-button { gap:4px; padding-inline:6px; }
+  .view-flight .view-tools .icon-button { width:39px; }
 }
 
 .broadcast-event.active { color:#fff3d9; }
@@ -491,7 +557,6 @@ kbd { display: inline-block; border: 1px solid #ffffff2b; background: #0f131b; b
 .replay-chapters { flex-wrap:wrap; margin-top:7px; }
 .replay-chapters button { font-size:11px; }
 @media(max-width:700px) {
-  .view-flight.reviewing .stage {height:440px;}
   .view-flight .replay-console { margin-top:0; margin-bottom:0; width:100%; }
   .replay-transport span { display:none; }
 }

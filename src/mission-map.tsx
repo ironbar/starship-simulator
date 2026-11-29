@@ -44,7 +44,12 @@ export function MissionMap({ session, craft, showTrajectory, toggleTrajectory, o
   const projection=useRef<{key:string; data:ReturnType<typeof projectGlobe>} | undefined>(undefined)
   const paintedGlobe=useRef('')
   const camera=useRef({yaw:-.26,pitch:.32,zoom:1})
-  const drag=useRef({x:0,y:0,moved:false})
+  const drag=useRef({moved:false})
+  const mapPointers=useRef(new Map<number,{x:number;y:number}>())
+  const pinchDistance=()=>{
+    const points=[...mapPointers.current.values()]
+    return points.length===2?Math.hypot(points[0].x-points[1].x,points[0].y-points[1].y):0
+  }
   const marker=useRef<{x:number;y:number;id:number}[]>([])
   const planetMarker=useRef<{x:number;y:number;name:string}[]>([])
   const projector=useRef<{x:Vector;y:Vector;h:Vector;cx:number;cy:number;r:number} | undefined>(undefined)
@@ -231,15 +236,26 @@ export function MissionMap({ session, craft, showTrajectory, toggleTrajectory, o
 
   return <div className="orbital-map">
     <canvas ref={canvas} aria-label="Interactive orbital map. Drawn trajectories and maneuver predictions."
-      onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX,y:e.clientY,moved:false}}}
+      onPointerDown={e=>{
+        e.currentTarget.setPointerCapture(e.pointerId)
+        if(!mapPointers.current.size)drag.current.moved=false
+        else drag.current.moved=true
+        mapPointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY})
+      }}
       onPointerMove={e=>{
-        if(!e.currentTarget.hasPointerCapture(e.pointerId))return
-        const dx=e.clientX-drag.current.x,dy=e.clientY-drag.current.y
+        const previous=mapPointers.current.get(e.pointerId)
+        if(!previous)return
+        const distance=pinchDistance()
+        const dx=e.clientX-previous.x,dy=e.clientY-previous.y
         if(Math.abs(dx)+Math.abs(dy)<1)return
-        drag.current={x:e.clientX,y:e.clientY,moved:true}
+        drag.current.moved=true
+        mapPointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY})
+        if(distance>0){zoom(pinchDistance()/distance);return}
+        if(mapPointers.current.size!==1)return
         camera.current.yaw+=dx*.006
         camera.current.pitch=clamp(camera.current.pitch+dy*.006,-1.5,1.5);refresh()
       }}
+      onLostPointerCapture={e=>mapPointers.current.delete(e.pointerId)}
       onPointerUp={e=>{
         if(drag.current.moved)return
         const rect=e.currentTarget.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top

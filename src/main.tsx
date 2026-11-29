@@ -209,6 +209,8 @@ function FlightDeck() {
     craft.name='Flight '+craft.id+' · '+(earthRouteTarget(craft.config)?.site??(role==='tanker'?'Tanker stack':'Stack'))
     recording.current.capture(sim,true)
     start(craft)
+    if(window.matchMedia('(max-width: 690px), (max-width: 1024px) and (orientation: portrait), (max-width: 950px) and (max-height: 500px)').matches)
+      canvas.current?.scrollIntoView({block:'nearest'})
     recording.current.capture(sim,true)
     setPaused(false)
     update()
@@ -480,7 +482,8 @@ function FlightDeck() {
           onPointerDown={e => {
             e.currentTarget.setPointerCapture(e.pointerId)
             contacts.current.set(e.pointerId, {x:e.clientX, y:e.clientY})
-            pinch.current = 0
+            const points=[...contacts.current.values()]
+            pinch.current=points.length===2?Math.hypot(points[0].x-points[1].x,points[0].y-points[1].y):0
           }}
           onPointerMove={e => {
             const old = contacts.current.get(e.pointerId)
@@ -589,7 +592,7 @@ function FlightDeck() {
               <IconButton title="Zoom in" onClick={()=>renderer.current?.zoom(-145)}><Plus size={16}/></IconButton>
             </div>
             <IconButton title={hud==='full'?'Cinematic view':'Hide HUD'} onClick={cycleHud}><Eye size={17}/></IconButton>
-            <IconButton title="Toggle full screen" onClick={()=>{if(document.fullscreenElement) void document.exitFullscreen().catch(()=>{});else void document.documentElement.requestFullscreen?.().catch(()=>{})}}><Maximize size={16}/></IconButton>
+            {document.fullscreenEnabled&&<IconButton title="Toggle full screen" onClick={()=>{if(document.fullscreenElement) void document.exitFullscreen().catch(()=>{});else void document.documentElement.requestFullscreen?.().catch(()=>{})}}><Maximize size={16}/></IconButton>}
           </div>
         </div>}
         {!visibleHud && <button className="restore-hud" onClick={cycleHud}><EyeOff size={16}/> Show HUD</button>}
