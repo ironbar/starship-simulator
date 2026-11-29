@@ -40,11 +40,12 @@ export function enginePlumes(layout:'booster'|'ship',active:readonly number[],po
     // The exit streams fan out more during the powered flip. The wider
     // vacuum bells also expand sooner as ambient pressure drops.
     const splay=(.012+flip*.095+(1-profile.warmth)*.023)/Math.max(.88,Math.hypot(engine.x,engine.z))
-    axis.x-=engine.x*splay
-    axis.z-=engine.z*splay
+    const outward=splay+(booster?relief*.055:0)
+    axis.x-=engine.x*outward
+    axis.z-=engine.z*outward
     axis.normalize()
     const expansion=engine.group==='vacuum'?1.24:1
-    const length=Math.min(room,Math.min(profile.length*.72,engine.bell*(55+22*power)*expansion))
+    const length=Math.min(room,Math.min(profile.length*.72,engine.bell*(55+22*power)*expansion*(booster?1+.7*relief:1)))
     const spacing=engine.bell*(7.2+(1-profile.warmth)*3.4)
     return [{
       origin:new T.Vector3(engine.x,base-.64,engine.z),axis,
@@ -94,7 +95,7 @@ export function enginePlumes(layout:'booster'|'ship',active:readonly number[],po
     // silhouette downstream as the individual shock cells lose definition.
     individual.unshift({
       origin:wakeOrigin,axis:meanAxis,
-      radius:Math.max(1.2,radius)*(booster?.90:1),spread:booster?.015+.29*relief:.010+.058*relief,
+      radius:Math.max(1.2,radius)*(booster?.90:1),spread:booster?.022+.17*relief:.010+.058*relief,
       mixing:booster?0:Infinity,length,
       power:Math.sqrt(power)*(.76+.20*formation)*(1-.70*flip),
       warmth:profile.warmth,rings:0,cells:0,seed:44,mixed:true,
@@ -104,7 +105,7 @@ export function enginePlumes(layout:'booster'|'ship',active:readonly number[],po
 }
 
 export function makePlumeMesh(){
-  const geometry=new T.PlaneGeometry(2,1)
+  const geometry=new T.PlaneGeometry(2,1,8,6)
   geometry.translate(0,-.5,0)
   const parameters=new T.InstancedBufferAttribute(new Float32Array(capacity*4),4)
   const shape=new T.InstancedBufferAttribute(new Float32Array(capacity*4),4)
@@ -121,7 +122,15 @@ export function makePlumeMesh(){
       varying vec4 shape;
       void main(){
         plumeUV=uv; params=plumeParameters; shape=plumeShape;
-        gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
+        // Give an axial camera a curved cross-section to look into.
+        // A flat ribbon collapses to a line when viewed along the stream.
+        mat4 modelView=modelViewMatrix*instanceMatrix;
+        vec3 local=position;
+        vec3 eye=normalize(-modelView[3].xyz);
+        float axial=smoothstep(.65,.98,abs(dot(eye,normalize(modelView[1].xyz))));
+        float width=length(modelView[0].xyz)*mix(shape.z,1.,1.-uv.y);
+        local.z+=axial*width*.65*(1.-position.x*position.x);
+        gl_Position=projectionMatrix*modelView*vec4(local,1.);
       }`,
     fragmentShader:`
       varying vec2 plumeUV;
@@ -149,9 +158,9 @@ export function makePlumeMesh(){
         float eddy=noise2(vec2(radial*4.+seed,t*18.-flow));
         float roll=noise2(vec2(radial*3.+seed,t*9.-flow*.55));
         float filaments=noise2(vec2(radial*12.+seed+roll*4.,t*37.-flow*2.3));
-        float sway=(roll-.5)*smoothstep(.04,.76,t)*mix(.22,.55,mixed);
+        float sway=(roll-.5)*smoothstep(.02,.58,t)*mix(.22,.76,mixed);
         float roughness=(filaments-.5)*.40*smoothstep(.04,.60,t);
-        float wakeErosion=wake*(roll-.5)*smoothstep(.12,.55,t);
+        float wakeErosion=wake*(roll-.5)*smoothstep(.035,.32,t);
         float u=abs(radial+sway)/(1.+roughness+wakeErosion*.82);
         float veil=exp(-2.3*u*u)*(1.-smoothstep(.68,1.28,u));
         float axis=exp(-mix(9.,5.,overlap)*u*u);
@@ -161,22 +170,29 @@ export function makePlumeMesh(){
         float edge=abs(abs(radial+sway*.30)-diamond);
         float antialias=1.-smoothstep(.40,1.1,fwidth(phase));
         float shock=(exp(-edge*edge*210.)*.57+exp(-cell*cell*18.)*axis)*
-          params.z*antialias*smoothstep(.015,.08,t)*(1.-smoothstep(.57,.91,t))*(1.-mixed)*(1.-overlap*.93);
+          params.z*antialias*smoothstep(.015,.08,t)*(1.-smoothstep(.57,.91,t))*(1.-mixed)*(1.-overlap*.80);
         float envelope=(1.-smoothstep(.24,.99,t+(eddy-.5)*.12));
-        float merge=mix(1.,smoothstep(0.,mix(.19,mix(.085,.14,params.y),wake),t),mixed);
+        float merge=mix(1.,smoothstep(0.,mix(.19,mix(.035,.055,params.y),wake),t),mixed);
         vec3 violet=vec3(.69,.60,1.);
-        vec3 pink=vec3(1.,.54,.78);
+        vec3 pink=vec3(1.,.41,.63);
         vec3 hue=mix(violet,pink,smoothstep(.10,.72,t)*.72+filaments*.22);
         float rim=smoothstep(.44,1.12,u)*smoothstep(.28,.87,t);
         hue=mix(hue,vec3(1.,.43,.20),rim*params.y*(.20+.65*eddy));
         float nearExit=1.-smoothstep(.008,.20,t);
-        float turbulentHeat=smoothstep(.23,.78,.43*roll+.57*filaments);
+        // Advect oblique shear filaments across the merged column. Their
+        // contrast grows downstream of the distinct nozzle streams.
+        float shear=noise2(vec2(radial*4.6+roll*2.,t*32.-flow-.9*abs(radial)));
+        float knots=.5+.5*cos(30.*t-3.5*abs(radial)+2.8*roll);
+        float turbulentHeat=smoothstep(.24,.79,.38*shear+.32*filaments+.30*knots);
+        float dilution=smoothstep(.22,.88,t)*(1.-params.y);
+        hue=mix(hue,vec3(.55,.83,1.),(1.-params.y)*(1.-mixed)*(1.-smoothstep(.15,.80,t))*.90);
+        hue=mix(hue,vec3(1.,.48,.27),wake*smoothstep(.16,.67,t)*(.30+.70*shear)*smoothstep(.15,.89,u));
         hue=mix(hue,vec3(1.,.58,.48),wake*params.y*turbulentHeat*.40);
-        float hotCore=axis*(.34+.61*nearExit+mixed*.28)+shock*.79;
-        vec3 emission=mix(hue,vec3(1.,.96,1.),clamp(hotCore+wake*turbulentHeat*.72*(1.-smoothstep(.3,1.15,u)),0.,1.));
+        float hotCore=axis*(.29+.54*nearExit+mixed*.18)+shock*.60;
+        vec3 emission=mix(hue,vec3(1.,.96,1.),clamp(hotCore+wake*turbulentHeat*.58*(1.-smoothstep(.3,1.15,u)),0.,1.));
         float opacity=params.x*envelope*merge*
-          (veil*(.42+.27*eddy+.20*filaments)+axis*(nearExit*.30+mixed*.26)+shock*.39)*
-          (1.-overlap*.79)*(1.-wake*(1.-params.y)*t*.43);
+          (veil*(.42+.27*eddy+.20*filaments+wake*.58)+axis*(nearExit*.30+mixed*.26)+shock*.39)*
+          (1.-overlap*mix(.43,.80,params.y))*(1.-wake*dilution*.53)*mix(1.,.55+.64*turbulentHeat,wake);
         gl_FragColor=vec4(emission,clamp(opacity,0.,1.));
       }`,
   })
