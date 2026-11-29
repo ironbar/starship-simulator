@@ -2,7 +2,7 @@ import type { QualityLevel } from './scene'
 import * as T from 'three'
 
 import { smooth } from './flight-effects'
-import type { EngineJet, VehicleExhaust } from './engine-plume'
+import { jetRadiusAt, type EngineJet, type VehicleExhaust } from './engine-plume'
 import { earthTileOrder, terrainCoverage, surfaceImagery, bodyImage, earthIndex, sceneImage, scenePixels } from './earth-image'
 import { cloudHeights, sphereRay, type PlanetFrame } from './planet-view'
 const sun = new T.Vector3(.6,.47,.59).normalize()
@@ -374,39 +374,57 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
       Math.max(.02,(-camera.near-startDepth)/(endDepth-startDepth)*.75):1
     const tip=vertex.copy(jet.origin).addScaledVector(jet.axis,-jet.length*cutoff)
       .applyMatrix4(stage.matrixWorld).applyMatrix4(viewProjection)
-    const distance=camera.position.distanceTo(origin)
     const base=origin.applyMatrix4(viewProjection)
     if(base.z< -1||base.z>=1||tip.z< -1||tip.z>=1)return
     const dx=(tip.x-base.x)*width*.5,dy=(base.y-tip.y)*height*.5
     const length=Math.min(height*1.5,Math.hypot(dx,dy))
     if(length<.5)return
-    const spread=jet.width*height/(2*distance*Math.tan(T.MathUtils.degToRad(camera.fov/2)))
-    const flicker=.89+.11*Math.sin(clock*41+jet.seed*2.2)
+    // Perspective foreshortens an expanding jet differently near the nozzle and tip.
+    const focal=height/(2*Math.tan(T.MathUtils.degToRad(camera.fov/2)))
+    const tipDepth=T.MathUtils.lerp(startDepth,endDepth,cutoff)
+    const widthAt=(t:number)=>jetRadiusAt(jet,jet.length*cutoff*t)*focal/-T.MathUtils.lerp(startDepth,tipDepth,t)
+    const positionAt=(t:number)=>length*t*tipDepth/T.MathUtils.lerp(startDepth,tipDepth,t)
+    const mix=jet.mixed?0:smooth(0,jet.length*.45,jet.length*cutoff-jet.mixing)
+    const flicker=.89+.11*Math.sin(clock*23+jet.seed*2.2)
+    const warm=jet.warmth
     ctx.save()
     ctx.translate((base.x*.5+.5)*width,(.5-base.y*.5)*height)
     ctx.rotate(Math.atan2(dy,dx)-Math.PI/2)
-    for(let layer=0;layer<2;layer++){
-      const halfWidth=Math.max(.36,spread*(layer===0?.55:.23))*flicker
-      const alpha=jet.power*(layer===0?.54:.88)
+    const layers=jet.mixed?5:2
+    for(let layer=0;layer<layers;layer++){
+      const core=layer/(layers-1)
+      const scale=T.MathUtils.lerp(1.18,.30,core)*flicker
+      const alpha=jet.power*(jet.mixed?T.MathUtils.lerp(.13,.34,core):T.MathUtils.lerp(.31,.71,core))
+      const green=Math.round(core*32)
       const glow=ctx.createLinearGradient(0,0,0,length)
       glow.addColorStop(0,jet.mixed?'transparent':`rgba(255,247,255,${alpha})`)
-      if(layer===1)glow.addColorStop(.11,`rgba(250,230,255,${alpha*.91})`)
-      glow.addColorStop(.22,`rgba(203,159,255,${alpha*.92})`)
-      glow.addColorStop(.57,`rgba(255,137,207,${alpha*.62})`)
-      glow.addColorStop(.85,`rgba(255,${113+Math.round(50*jet.warmth)},123,${alpha*.22})`)
+      glow.addColorStop(jet.mixed?.09:.14,`rgba(221,191,255,${alpha*.81})`)
+      glow.addColorStop(.32,`rgba(${232+Math.round(warm*23)},${177+green},${255-Math.round(warm*23)},${alpha*(1-.42*mix)})`)
+      glow.addColorStop(.69,`rgba(255,${143+green},${229-Math.round(warm*37)},${alpha*(.65-.37*mix)})`)
       glow.addColorStop(1,'transparent')
       ctx.fillStyle=glow
       ctx.beginPath()
-      ctx.moveTo(-halfWidth*.65,0)
-      ctx.bezierCurveTo(-halfWidth*.43,length*.18,-halfWidth*1.43,length*.72,0,length)
-      ctx.bezierCurveTo(halfWidth*1.43,length*.72,halfWidth*.43,length*.18,halfWidth*.65,0)
+      const halfWidth=(t:number)=>Math.max(.28,widthAt(t)*scale)
+      const mid=.54,midY=positionAt(mid),midWidth=halfWidth(mid)
+      const sway=Math.sin(clock*5+jet.seed)*midWidth*.26
+      ctx.moveTo(-halfWidth(0),0)
+      ctx.quadraticCurveTo(sway-midWidth,midY,-halfWidth(1),length)
+      ctx.lineTo(halfWidth(1),length)
+      ctx.quadraticCurveTo(sway+midWidth,midY,halfWidth(0),0)
       ctx.fill()
     }
-    const spacing=length/Math.max(1,jet.cells*cutoff)
-    if(jet.rings>.08&&spacing>3&&spread>1.2){
-      for(let i=0;i<Math.min(6,jet.cells*cutoff*.74);i++){
-        const y=(i+.54)*spacing, cellWidth=spread*(.32+i*.027)
-        const hot=jet.power*jet.rings*(.85-i*.10)
+    const cells=jet.cells*cutoff
+    if(jet.rings>.08&&cells>0){
+      for(let i=0;i<Math.min(6,cells*.74);i++){
+        const t=(i+.54)/cells
+        if(t>=1)break
+        const spacing=positionAt(Math.min(1,t+.5/cells))-positionAt(Math.max(0,t-.5/cells))
+        const spread=widthAt(t)
+        if(spacing<3||spread<.65)continue
+        const y=positionAt(t),cellWidth=spread*(.59+i*.042)
+        const distance=t*cutoff*jet.length
+        const overlap=distance>jet.mixing?smooth(jet.mixing,jet.mixing+jet.length*.29,distance):0
+        const hot=jet.power*jet.rings*(.79-i*.09)*(1-.90*overlap)
         const glow=ctx.createLinearGradient(0,y-spacing*.4,0,y+spacing*.4)
         glow.addColorStop(0,'transparent')
         glow.addColorStop(.5,`rgba(255,233,255,${hot})`)

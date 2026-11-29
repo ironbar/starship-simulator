@@ -5,7 +5,9 @@ import { plumeProfile, smooth } from './flight-effects'
 export type EngineJet = {
   origin: T.Vector3
   axis: T.Vector3
-  width: number
+  radius: number
+  spread: number
+  mixing: number
   length: number
   power: number
   warmth: number
@@ -15,6 +17,9 @@ export type EngineJet = {
   mixed: boolean
 }
 
+// The cross-section continues to expand even when the jet is clipped by the ground.
+export const jetRadiusAt=(jet:EngineJet,distance:number)=>jet.radius+distance*jet.spread
+
 export type VehicleExhaust = { stage:T.Group; jets:EngineJet[]; elapsed:number }
 
 const up=new T.Vector3(0,1,0)
@@ -23,7 +28,10 @@ const capacity=engineLayout.booster.length+engineLayout.ship.length+2
 export function enginePlumes(layout:'booster'|'ship',active:readonly number[],power:number,meters:number,room:number,
   gimbal:T.Vector3,base:number,flip:number):EngineJet[]{
   if(power<=0||!active.length)return []
-  const profile=plumeProfile(meters,active.length,power,layout==='ship')
+  const booster=layout==='booster'
+  const profile=plumeProfile(meters,active.length,power,!booster)
+  const relief=(1-profile.warmth)**1.4
+  const formation=smooth(4,24,active.length)
   const individual=active.flatMap(index=>{
     const engine=engineLayout[layout][index]
     if(!engine)return []
@@ -40,9 +48,11 @@ export function enginePlumes(layout:'booster'|'ship',active:readonly number[],po
     const spacing=engine.bell*(7.2+(1-profile.warmth)*3.4)
     return [{
       origin:new T.Vector3(engine.x,base-.64,engine.z),axis,
-      width:engine.bell*1.80*expansion,length,
+      radius:engine.bell*.94,
+      spread:expansion*(booster?.032+.22*relief:.022+.10*relief),
+      mixing:Infinity,length,
       power:Math.sqrt(power),warmth:profile.warmth,
-      rings:profile.rings*(engine.group==='vacuum'?.53:1),cells:length/spacing,
+      rings:profile.rings*(engine.group==='vacuum'?.53:1)*(1-formation*.48),cells:length/spacing,
       seed:index+1,mixed:false,
     }]
   })
@@ -54,15 +64,39 @@ export function enginePlumes(layout:'booster'|'ship',active:readonly number[],po
   }
   center.divideScalar(individual.length)
   meanAxis.normalize()
-  // Overlapping shear layers feed the diffuse downstream plume. Keep the
-  // individual jets readable by delaying that blend when the axes splay.
-  const start=2.8+flip*6.7
+  if(booster){
+    // Estimate where neighboring shear layers meet in their shared wake.
+    // Splayed or gimbaled jets take longer to overlap, or can stay separate.
+    for(const [index,jet] of individual.entries()){
+      for(let next=index+1;next<individual.length;next++){
+        const neighbor=individual[next]
+        const dx=neighbor.origin.x-jet.origin.x,dz=neighbor.origin.z-jet.origin.z
+        const separation=Math.hypot(dx,dz)
+        if(separation===0)continue
+        const divergence=((jet.axis.x-neighbor.axis.x)*dx+(jet.axis.z-neighbor.axis.z)*dz)/separation
+        const widening=jet.spread+neighbor.spread-divergence
+        if(widening<=0)continue
+        const overlap=Math.max(2,(separation-jet.radius-neighbor.radius)/widening)
+        jet.mixing=Math.min(jet.mixing,overlap)
+        neighbor.mixing=Math.min(neighbor.mixing,overlap)
+      }
+    }
+  }
+  const start=booster?Math.min(...individual.map(jet=>jet.mixing))+2:2.8+flip*6.7
   const length=Math.max(0,Math.min(room,profile.length)-start)
   if(length>1){
-    const radius=Math.max(...individual.map(jet=>jet.origin.distanceTo(center)+jet.width*.46))
+    const wakeOrigin=center.addScaledVector(meanAxis,-start)
+    const radius=Math.max(...individual.map(jet=>{
+      const section=jet.origin.clone().addScaledVector(jet.axis,-start)
+      return section.distanceTo(wakeOrigin)+jetRadiusAt(jet,start)
+    }))
+    // The merged wake starts inside the ring of jets and carries their combined
+    // silhouette downstream as the individual shock cells lose definition.
     individual.unshift({
-      origin:center.addScaledVector(meanAxis,-start),axis:meanAxis,width:Math.max(1.2,radius)*1.5,
-      length,power:Math.sqrt(power)*(.76+.20*smooth(2,18,active.length))*(1-.70*flip),
+      origin:wakeOrigin,axis:meanAxis,
+      radius:Math.max(1.2,radius)*(booster?.90:1),spread:booster?.015+.29*relief:.010+.058*relief,
+      mixing:booster?0:Infinity,length,
+      power:Math.sqrt(power)*(.76+.20*formation)*(1-.70*flip),
       warmth:profile.warmth,rings:0,cells:0,seed:44,mixed:true,
     })
   }
@@ -73,7 +107,7 @@ export function makePlumeMesh(){
   const geometry=new T.PlaneGeometry(2,1)
   geometry.translate(0,-.5,0)
   const parameters=new T.InstancedBufferAttribute(new Float32Array(capacity*4),4)
-  const shape=new T.InstancedBufferAttribute(new Float32Array(capacity*2),2)
+  const shape=new T.InstancedBufferAttribute(new Float32Array(capacity*4),4)
   geometry.setAttribute('plumeParameters',parameters)
   geometry.setAttribute('plumeShape',shape)
   const material=new T.ShaderMaterial({
@@ -81,10 +115,10 @@ export function makePlumeMesh(){
     uniforms:{clock:{value:0}},
     vertexShader:`
       attribute vec4 plumeParameters;
-      attribute vec2 plumeShape;
+      attribute vec4 plumeShape;
       varying vec2 plumeUV;
       varying vec4 params;
-      varying vec2 shape;
+      varying vec4 shape;
       void main(){
         plumeUV=uv; params=plumeParameters; shape=plumeShape;
         gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
@@ -92,7 +126,7 @@ export function makePlumeMesh(){
     fragmentShader:`
       varying vec2 plumeUV;
       varying vec4 params;
-      varying vec2 shape;
+      varying vec4 shape;
       uniform float clock;
 
       float hash(vec2 p){
@@ -108,30 +142,41 @@ export function makePlumeMesh(){
         float t=1.-plumeUV.y, x=2.*plumeUV.x-1.;
         float seed=shape.x, mixed=shape.y;
         float flow=clock*6.;
-        float eddy=noise2(vec2(x*4.+seed,t*20.-flow));
-        float filaments=noise2(vec2(x*12.+seed,t*42.-flow*2.3));
-        float sway=(eddy-.5)*smoothstep(.02,.9,t)*mix(.24,.5,mixed);
-        float radius=mix(.48+smoothstep(.18,.84,t)*.26,.64+smoothstep(.05,.72,t)*.29,mixed);
-        float u=abs(x+sway)/(radius+(filaments-.5)*.24*smoothstep(.15,.82,t));
-        float veil=exp(-3.4*u*u)*(1.-smoothstep(.78,1.18,u));
-        float axis=exp(-11.*u*u);
-        float phase=t*params.w*(1.-.18*t)+.51+sin(seed*2.7)*.09+(eddy-.5)*.17;
+        float overlap=(1.-mixed)*smoothstep(shape.w,shape.w+.29,t);
+        float wake=mixed*(1.-step(1.,shape.w));
+        float radius=mix(shape.z,1.,t);
+        float radial=1.6*x/radius;
+        float eddy=noise2(vec2(radial*4.+seed,t*18.-flow));
+        float roll=noise2(vec2(radial*3.+seed,t*9.-flow*.55));
+        float filaments=noise2(vec2(radial*12.+seed+roll*4.,t*37.-flow*2.3));
+        float sway=(roll-.5)*smoothstep(.04,.76,t)*mix(.22,.55,mixed);
+        float roughness=(filaments-.5)*.40*smoothstep(.04,.60,t);
+        float wakeErosion=wake*(roll-.5)*smoothstep(.12,.55,t);
+        float u=abs(radial+sway)/(1.+roughness+wakeErosion*.82);
+        float veil=exp(-2.3*u*u)*(1.-smoothstep(.68,1.28,u));
+        float axis=exp(-mix(9.,5.,overlap)*u*u);
+        float phase=t*params.w*(1.-.18*t)+.51+sin(seed*2.7)*.19+(eddy-.5)*.17;
         float cell=abs(fract(phase)-.5)*2.;
         float diamond=.07+.32*cell;
-        float edge=abs(abs(x+sway*.30)-diamond);
+        float edge=abs(abs(radial+sway*.30)-diamond);
         float antialias=1.-smoothstep(.40,1.1,fwidth(phase));
         float shock=(exp(-edge*edge*210.)*.57+exp(-cell*cell*18.)*axis)*
-          params.z*antialias*smoothstep(.015,.08,t)*(1.-smoothstep(.57,.91,t))*(1.-mixed);
+          params.z*antialias*smoothstep(.015,.08,t)*(1.-smoothstep(.57,.91,t))*(1.-mixed)*(1.-overlap*.93);
         float envelope=(1.-smoothstep(.24,.99,t+(eddy-.5)*.12));
-        float merge=mix(1.,smoothstep(.0,.21,t),mixed);
-        vec3 violet=vec3(.66,.52,1.);
-        vec3 pink=vec3(1.,.48,.76);
+        float merge=mix(1.,smoothstep(0.,mix(.19,mix(.085,.14,params.y),wake),t),mixed);
+        vec3 violet=vec3(.69,.60,1.);
+        vec3 pink=vec3(1.,.54,.78);
         vec3 hue=mix(violet,pink,smoothstep(.10,.72,t)*.72+filaments*.22);
         float rim=smoothstep(.44,1.12,u)*smoothstep(.28,.87,t);
         hue=mix(hue,vec3(1.,.43,.20),rim*params.y*(.20+.65*eddy));
         float nearExit=1.-smoothstep(.008,.20,t);
-        vec3 emission=mix(hue,vec3(1.,.96,1.),clamp(axis*(.38+.62*nearExit+mixed*(.41*eddy+.17))+shock*.83,0.,1.));
-        float opacity=params.x*envelope*merge*(veil*(.43+.31*eddy+.23*filaments)+axis*(nearExit*.34+mixed*.26)+shock*.46);
+        float turbulentHeat=smoothstep(.23,.78,.43*roll+.57*filaments);
+        hue=mix(hue,vec3(1.,.58,.48),wake*params.y*turbulentHeat*.40);
+        float hotCore=axis*(.34+.61*nearExit+mixed*.28)+shock*.79;
+        vec3 emission=mix(hue,vec3(1.,.96,1.),clamp(hotCore+wake*turbulentHeat*.72*(1.-smoothstep(.3,1.15,u)),0.,1.));
+        float opacity=params.x*envelope*merge*
+          (veil*(.42+.27*eddy+.20*filaments)+axis*(nearExit*.30+mixed*.26)+shock*.39)*
+          (1.-overlap*.79)*(1.-wake*(1.-params.y)*t*.43);
         gl_FragColor=vec4(emission,clamp(opacity,0.,1.));
       }`,
   })
@@ -156,11 +201,12 @@ export function makePlumeMesh(){
         billboarding.quaternion.setFromUnitVectors(up,jet.axis)
         lateral.copy(localEye).sub(jet.origin).applyQuaternion(inverse.copy(billboarding.quaternion).invert())
         billboarding.quaternion.multiply(roll.setFromAxisAngle(up,Math.atan2(lateral.x,lateral.z)))
-        billboarding.scale.set(jet.width,jet.length,1)
+        const endRadius=jetRadiusAt(jet,jet.length)
+        billboarding.scale.set(endRadius*1.6,jet.length,1)
         billboarding.updateMatrix()
         mesh.setMatrixAt(index,billboarding.matrix)
         parameters.setXYZW(index,jet.power,jet.warmth,jet.rings,jet.cells)
-        shape.setXY(index,jet.seed,Number(jet.mixed))
+        shape.setXYZW(index,jet.seed,Number(jet.mixed),jet.radius/endRadius,Math.min(1.5,jet.mixing/jet.length))
       }
       mesh.instanceMatrix.needsUpdate=parameters.needsUpdate=shape.needsUpdate=true
     },
