@@ -1,3 +1,6 @@
+import type { EarthCoordinates } from './physics'
+import type { LandingTrackPoint } from './session'
+
 const urls={
   earth:new URL('./assets/earth/global.webp',import.meta.url).href,
   orbitCloudDetail:new URL('./assets/earth/orbit-cloud-detail.webp',import.meta.url).href,
@@ -51,8 +54,22 @@ export function landingImagery(latitude:number,longitude:number):EarthTile[] {
 }
 
 const landingRequests=new Map<SceneImage,string>()
-export function surfaceImagery(latitude:number,longitude:number,altitude:number,destination?:{latitude:number;longitude:number}){
+export function prefetchLandingImagery(destination:EarthCoordinates|undefined,track:readonly LandingTrackPoint[],clock:number){
   if(destination)for(const tile of landingImagery(destination.latitude,destination.longitude))requestLandingImage(tile)
+  // Warm the first low-altitude approach tile as soon as the route is known,
+  // so high time acceleration during coast cannot outrun the image request.
+  const approach=track.find(point=>point.at>=clock&&point.altitude<65000)
+  if(approach)requestLandingImage(landingImagery(approach.latitude,approach.longitude)[0])
+  for(const lead of [25,60,115,180]){
+    const point=track.find(point=>point.at>=clock+lead)
+    if(!point||point.at>clock+220)continue
+    for(const tile of landingImagery(point.latitude,point.longitude)){
+      if(point.altitude<tile.range)requestLandingImage(tile)
+    }
+  }
+}
+
+export function surfaceImagery(latitude:number,longitude:number,altitude:number){
   if(altitude>65000)return regionalEarthTiles(latitude,longitude)
   const local=landingImagery(latitude,longitude).filter(tile=>altitude<tile.range)
   for(const tile of local)requestLandingImage(tile)
@@ -100,7 +117,7 @@ function trimWorldCache(){
   const ready=[...images.keys()].filter(key=>key.startsWith('world-')&&images.get(key)!.image.naturalWidth)
   for(const old of ready.slice(0,-7))images.delete(old)
   const local=[...images.keys()].filter(key=>key.startsWith('landing-')&&images.get(key)!.image.complete)
-  for(const old of local.slice(0,-12)){
+  for(const old of local.slice(0,-22)){
     images.delete(old)
     landingRequests.delete(old)
   }

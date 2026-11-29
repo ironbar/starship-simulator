@@ -54,8 +54,9 @@ export type Mode = 'Assisted' | 'Autopilot' | 'Manual'
 export type Status = 'ready' | 'countdown' | 'ignition' | 'flight' | 'cutoff' | 'impact' | 'orbit' | 'caught' | 'landed'
 export type Command = { pitch: number; yaw: number; roll: number; throttle: number }
 export type ShipVariant = 'standard' | 'lunar'
-export type EarthDestination = 'Pamplona' | 'Cape Canaveral'
-export type Config = { mode: Mode; target: number; boosterMode?: Mode; role?: "ship" | "tanker"; inclination?: number; variant?: ShipVariant; earthDestination?: EarthDestination }
+export type EarthDestination = 'Pamplona' | 'Cape Canaveral' | 'Coordinates'
+export type EarthCoordinates = {latitude:number;longitude:number}
+export type Config = { mode: Mode; target: number; boosterMode?: Mode; role?: "ship" | "tanker"; inclination?: number; variant?: ShipVariant; earthDestination?: EarthDestination; earthCoordinates?: EarthCoordinates; southbound?:boolean }
 export type State = {
   id?: number; kind?: 'stack' | 'booster' | 'ship'; primary?: string; secondary?: number; related?: number
   phase?: string; events?: Record<string,number>; mecoAt?:number; hotStage?: number; shipIgnition?: number; shipFuel?: number; stagedAt?: number; activeEngines?: number[]; dockedTo?: number; objective?: string
@@ -142,7 +143,7 @@ export function stepFlight(flight: State, dt = stepSeconds) {
 
   const tilt = rad(clamp((altitude - 320) / 1700, 0, 66))
   const eastHeading = flight.config.inclination === undefined ? 1 : clamp(Math.cos(rad(flight.config.inclination)) / Math.cos(starbase.latitude), -.99999, 1)
-  const bearing=plus(scale(localEast,eastHeading),scale(localNorth,Math.sqrt(Math.max(0,1-eastHeading**2))))
+  const bearing=plus(scale(localEast,eastHeading),scale(localNorth,(flight.config.southbound?-1:1)*Math.sqrt(Math.max(0,1-eastHeading**2))))
   flight.guidance = plus(scale(localUp, Math.cos(tilt)), scale(bearing, Math.sin(tilt)))
   flight.recommended = clamp(1 - (flight.q - 19_000) / 33_000, .60, 1)
   const { pitch, yaw, roll, throttle } = flight.command

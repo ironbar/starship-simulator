@@ -7,7 +7,7 @@ import { bodies, coast, elements, intercept } from '../src/orbit'
 import { FlightRecording } from '../src/replay'
 import { loadScenario } from '../src/training'
 import {
-  addLaunch, advance, advanceFrame, altitude, beginTransfer, capacity, catchHeight, dock, earthRouteInclination, integrationStep, landingSites, shipCatchHeight, maxRate, planLanding, planNode,
+  addLaunch, advance, advanceFrame, altitude, beginTransfer, capacity, catchHeight, configureEarthRoute, dock, earthRouteInclination, integrationStep, landingSites, shipCatchHeight, maxRate, planLanding, planNode,
   planOrbit, planTravel, refillPropellant, selected, separate, undock, newSession, type Craft, type Session,
 } from '../src/session'
 
@@ -226,9 +226,28 @@ for(const [site,deadline] of [['Pamplona',2400],['Cape Canaveral',1600]] as cons
       return ship.status==='landed'
     }),ship.phase)
     assert.equal(ship.phase,'Landed at '+site)
+    assert.ok(ship.landingTrack && ship.landingTrack.length>5)
     assert.ok(reachedAtmosphere)
     assert.ok(entryLoad<9,'Peak atmospheric-entry load was '+entryLoad)
     assert.equal(session.ships.find(craft=>craft.kind==='booster')?.status,'caught')
+  })
+}
+
+for(const [latitude,longitude] of [[51.51,-.12],[-12.04,-77.03],[34.052,-118.24]]){
+  test('Custom Earth route lands at '+latitude+', '+longitude,()=>{
+    const config=configureEarthRoute({mode:'Autopilot',target:200,earthDestination:'Coordinates',earthCoordinates:{latitude,longitude}})
+    assert.ok(config)
+    const session=newSession(config)
+    const ship=selected(session)
+    start(ship)
+    skipCountdown(ship)
+    assert.ok(until(session,4500,()=>{
+      assert.notEqual(ship.status,'orbit')
+      assert.notEqual(ship.status,'impact')
+      return ship.status==='landed'
+    }),session.message)
+    assert.equal(ship.latitude,latitude)
+    assert.equal(ship.longitude,longitude)
   })
 }
 
@@ -289,6 +308,9 @@ test('taking manual control preserves a coast and a running engine group',()=>{
   const returnFlight=loadScenario('shipcatch')
   const ship=selected(returnFlight)
   assert.ok(until(returnFlight,120,()=>ship.engineCount>0))
+  assert.equal(ship.phase,'Landing flip')
+  assert.ok(Math.abs(dot(ship.forward,scale(ship.position,1/norm(ship.position))))<.3)
+  assert.ok(ship.thrustDirection&&dot(ship.thrustDirection,ship.forward)<.999)
   const previousThrottle=ship.throttle,previousEngines=ship.engineCount
   setFlightMode(ship,'Manual')
   advance(returnFlight,1/60)

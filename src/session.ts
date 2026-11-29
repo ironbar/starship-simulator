@@ -1,8 +1,8 @@
 import {
   clamp, createFlight, cross, dot, earth, hotStageShipEngines, hotStageShipThrottle, norm, minus, plus, rad, scale, siteFrame, standardGravity, start, stepFlight, stepSeconds,
-  turnTowards, unit, vehicle, type Config, type EarthDestination, type State, type Vector,
+  starbase, turnTowards, unit, vehicle, type Config, type EarthDestination, type EarthCoordinates, type State, type Vector,
 } from './physics'
-import { groundElevation, underEarthCraft } from './geography'
+import { coordinates, groundElevation, underEarthCraft } from './geography'
 import { bodies, coast, elements, ephemeris, intercept, ejection, timeToApsis, type Body } from './orbit'
 
 export type Burn = { at:number; remaining:Vector; label:string; initial:number; retrograde?:number; predictedPeriapsis?:number }
@@ -11,9 +11,10 @@ export type Goal =
   | { type:'meet'; target:number }
   | { type:'transfer'; destination:string; arrival:number; nextCheck:number; corrections?:number }
   | { type:'capture'; radius:number }
+export type LandingTrackPoint = EarthCoordinates & {at:number; altitude:number}
 export type Craft = State & {
   id:number; kind:'stack'|'booster'|'ship'; primary:string; phase:string; name:string
-  burn?:Burn; goal?:Goal; reef?:number; latitude?:number; longitude?:number
+  burn?:Burn; goal?:Goal; landingTrack?:readonly LandingTrackPoint[]; thrustDirection?:Vector; reef?:number; latitude?:number; longitude?:number
   recovery?:'return'|'approach'; boostStart?:number; landingStart?:number; landingCenter?:boolean; aeroDeflection?:number; catchTower?:'ship'|'booster'; boostTaper?:number; orbitNormal?:Vector; padEpoch?:number; launchReference?:number; dockOffset?:number; targetId?:number
 }
 export type Session = {
@@ -38,10 +39,43 @@ export const landingSites = {
 } as const
 // Launch guidance takes time to pitch out of the vertical climb. These
 // heading settings give the landing planner reachable ground tracks.
-export const earthRouteInclination: Record<EarthDestination, number> = {
+export const earthRouteInclination: Record<Exclude<EarthDestination,'Coordinates'>, number> = {
   Pamplona: 65,
   'Cape Canaveral': 42,
 }
+export function earthRouteTarget(config:Config){
+  const destination=config.earthDestination
+  if(!destination)return undefined
+  if(destination==='Coordinates'){
+    const point=config.earthCoordinates
+    if(!point||!Number.isFinite(point.latitude)||!Number.isFinite(point.longitude)||
+      Math.abs(point.latitude)>90||Math.abs(point.longitude)>180)return undefined
+    return {...point,site:Math.abs(point.latitude).toFixed(3)+'° '+(point.latitude<0?'S':'N')+
+      ', '+Math.abs(point.longitude).toFixed(3)+'° '+(point.longitude<0?'W':'E')}
+  }
+  const [latitude,longitude]=landingSites[destination]
+  return {latitude,longitude,site:destination}
+}
+
+export function configureEarthRoute(config:Config){
+  const route=earthRouteTarget(config)
+  if(!route)return undefined
+  const lat=rad(route.latitude), delta=rad(route.longitude)-starbase.longitude+earth.rotation*1600
+  const east=Math.cos(lat)*Math.sin(delta)
+  const north=Math.cos(starbase.latitude)*Math.sin(lat)-Math.sin(starbase.latitude)*Math.cos(lat)*Math.cos(delta)
+  // The booster pitches out gradually. Aim farther north or south to
+  // compensate for Earth rotation and the shallow turn early in ascent.
+  const heading=Math.atan2(east,north)
+  const eastComponent=Math.sin(heading)
+  const shortRangeWest=east<0&&Math.hypot(east,north)<.38&&Math.cos(delta)>.85
+  const correctedEast=shortRangeWest?-.99:Math.sign(eastComponent)*Math.abs(eastComponent)**2
+  const custom=config.earthDestination==='Coordinates'
+  const inclination=custom?Math.acos(Math.cos(starbase.latitude)*correctedEast)*180/Math.PI:
+    earthRouteInclination[config.earthDestination as keyof typeof earthRouteInclination]
+  return {...config,target:200,role:'ship',variant:'standard',mode:'Autopilot',boosterMode:'Autopilot',
+    inclination,southbound:custom&&north<0} satisfies Config
+}
+
 export const catchEnvelope = { range:11, speed:5, tilt:12 }
 const landingEnvelope = { range:220, speed:6, tilt:15 }
 const reserve = 15_000
@@ -508,20 +542,21 @@ function predictEntry(position:Vector,velocity:Vector,body:Body, duration:number
   return null
 }
 
-function planDirectLanding(session:Session,ship:Craft,site:EarthDestination){
+function planDirectLanding(session:Session,ship:Craft,{site,latitude,longitude}:EarthCoordinates & {site:string},step:number){
   const body=bodies.Earth
-  const [latitude,longitude]=landingSites[site]
   const delay=16
   const from=coast(ship.position,ship.velocity,body,delay)
-  const departureTime=session.clock+delay
+  const departureTime=session.clock-step+delay
   const candidates:{vector:Vector;score:number}[]=[]
   for(let duration=100;duration<=5200;duration+=28){
     const targetTime=departureTime+duration
     const surface=pointOnBody(body,latitude,longitude,targetTime,14000)
-    const ahead=unit(cross(cross(from.position,surface),surface))
+    const normal=cross(from.position,surface)
+    const longWay=dot(normal,cross(from.position,from.velocity))<0&&duration>=3600
+    const ahead=scale(unit(cross(normal,surface)),longWay?-1:1)
     let target=scale(unit(plus(surface,scale(ahead,250000))),norm(surface))
     for(let pass=0;pass<9;pass++){
-      const solution=intercept(from.position,target,duration,body,false)
+      const solution=intercept(from.position,target,duration,body,longWay)
       if(!solution||dot(solution.arrival,unit(target))>=0)break
       const vector=minus(solution.departure,from.velocity)
       const post=finiteBurnPrediction(from,vector,body,mass(ship))
@@ -539,11 +574,34 @@ function planDirectLanding(session:Session,ship:Craft,site:EarthDestination){
   for(const {vector} of candidates.slice(0,180)){
     const post=finiteBurnPrediction(from,vector,body,mass(ship))
     if(!testEntry(ship,body,post,departureTime+post.duration,latitude,longitude,site,false,9))continue
-    if(!setBurn(ship,departureTime,vector,'Point-to-point burn'))continue
+    const trialShip:Craft={...ship,events:undefined,landingTrack:undefined,
+      goal:{type:'land',latitude,longitude,site}}
+    if(!setBurn(trialShip,departureTime,vector,'Point-to-point burn'))continue
+    const track=verifyDirectFlight(trialShip,session.clock-step)
+    if(!track)continue
+    setBurn(ship,departureTime,vector,'Point-to-point burn')
     ship.goal={type:'land',latitude,longitude,site}
+    ship.landingTrack=track
     return true
   }
   return false
+}
+
+function verifyDirectFlight(ship:Craft,epoch:number):LandingTrackPoint[]|undefined{
+  const trial:Session={clock:epoch,ships:[ship],chosen:ship.id,serial:ship.id,message:''}
+  const track:LandingTrackPoint[]=[]
+  const body=bodies.Earth
+  while(trial.clock-epoch<5800&&ship.status==='flight'){
+    const height=altitude(ship)
+    if(height<130000&&trial.clock-(track.at(-1)?.at??-Infinity)>=18)
+      track.push({...coordinates(ship.position,body.rotation,trial.clock),at:trial.clock,altitude:height})
+    const dt=Math.min(integrationStep(trial),2)
+    trial.clock+=dt
+    ship.elapsed=trial.clock
+    fly(trial,ship,dt)
+    if(ship.gLoad>9||ship.fuel<2500)return
+  }
+  return ship.status==='landed'?track:undefined
 }
 
 export function planLanding(session:Session,craft:Craft, latitude:number,longitude:number,site:string) {
@@ -583,6 +641,7 @@ export function planLanding(session:Session,craft:Craft, latitude:number,longitu
   candidates.sort((a,b)=>a.score-b.score)
   let delay=0, answer:Vector=[0,0,0]
   let retrograde:number|undefined, predictedPeriapsis:number|undefined
+  let landingTrack:LandingTrackPoint[]|undefined
   const options:{score:number;wait:number;vector:Vector;retro:number;pe:number}[]=[]
   for(const candidate of candidates.slice(0,body.atmosphere?52:1)){
     const {from,wait,duration,longWay}=candidate
@@ -613,7 +672,9 @@ export function planLanding(session:Session,craft:Craft, latitude:number,longitu
     for(const candidate of ranking){
       const probe=coast(craft.position,craft.velocity,body,candidate.wait)
       const post=finiteBurnPrediction(probe,candidate.vector,body,mass(craft))
-      if(!testEntry(craft,body,post,session.clock+candidate.wait+post.duration,latitude,longitude,site,tower))continue
+      const track:LandingTrackPoint[]=[]
+      if(!testEntry(craft,body,post,session.clock+candidate.wait+post.duration,latitude,longitude,site,tower,Infinity,track))continue
+      landingTrack=track
       delay=candidate.wait; answer=candidate.vector; retrograde=candidate.retro; predictedPeriapsis=candidate.pe
       break
     }
@@ -625,10 +686,11 @@ export function planLanding(session:Session,craft:Craft, latitude:number,longitu
   craft.burn!.retrograde=retrograde
   craft.burn!.predictedPeriapsis=predictedPeriapsis
   craft.goal={type:'land',latitude,longitude,site,tower}
+  craft.landingTrack=landingTrack
   return true
 }
 
-function testEntry(origin:Craft,body:Body,state:Point & {massKg:number},epoch:number,latitude:number,longitude:number,site:string,tower:boolean,maxLoad=Infinity){
+function testEntry(origin:Craft,body:Body,state:Point & {massKg:number},epoch:number,latitude:number,longitude:number,site:string,tower:boolean,maxLoad=Infinity,track?:LandingTrackPoint[]){
   const craft:Craft={...origin,...state,events:undefined,config:{...origin.config,mode:'Autopilot'}, status:'flight',
     phase:'Atmospheric entry',burn:undefined,fuel:state.massKg-vehicle.ship.dry,
     goal:{type:'land',latitude,longitude,site,tower},landingStart:undefined,forward:unit(state.velocity),dockedTo:undefined}
@@ -637,6 +699,9 @@ function testEntry(origin:Craft,body:Body,state:Point & {massKg:number},epoch:nu
     if(craft.status==='landed'||craft.status==='caught')return craft.fuel>2500
     if(craft.status==='impact'||craft.fuel<2500)return false
     const height=altitude(craft)
+    if(track&&body.name==='Earth'&&height<130000&&trial.clock-(track.at(-1)?.at??-Infinity)>=18){
+      track.push({...coordinates(craft.position,body.rotation,trial.clock),at:trial.clock,altitude:height})
+    }
     const dt=height>108000?3:height>30000?.65:height>3500?.20:.05
     trial.clock+=dt;craft.elapsed=trial.clock
     fly(trial,craft,dt)
@@ -800,13 +865,16 @@ function fly(session:Session,craft:Craft,dt:number) {
   const elapsedSinceRelease=craft.stagedAt===undefined?Infinity:session.clock-craft.stagedAt
   const destination=craft.config.earthDestination
   if(craft.kind==='ship'&&destination&&!craft.goal&&craft.config.mode==='Autopilot'){
+    const custom=destination==='Coordinates'
     const firstCheck=destination==='Pamplona'?230:190
-    const attempt=[firstCheck,firstCheck+15,firstCheck+30].find(at=>elapsedSinceRelease>=at&&elapsedSinceRelease-dt<at)
+    const routeChecks=custom?[105,155,190,220,245,270,295,315,330]:[firstCheck,firstCheck+15,firstCheck+30]
+    const attempt=routeChecks.find(at=>elapsedSinceRelease>=at&&elapsedSinceRelease-dt<at)
     if(attempt!==undefined){
-      if(planDirectLanding(session,craft,destination)){
-        session.message='Direct flight to '+destination+' planned.'
-      }else if(attempt===firstCheck+30){
-        session.message='No direct flight solution for '+destination+'. Continuing to parking orbit.'
+      const target=earthRouteTarget(craft.config)
+      if(target&&planDirectLanding(session,craft,target,dt)){
+        session.message='Direct flight to '+target.site+' planned.'
+      }else if(attempt===routeChecks.at(-1)){
+        session.message='No direct flight solution for '+(target?.site??destination)+'. Continuing to parking orbit.'
       }
     }
   }
@@ -881,10 +949,13 @@ function fly(session:Session,craft:Craft,dt:number) {
   craft.guidance=order.target
   craft.recommended=order.throttle
   const automatic=craft.config.mode==='Autopilot'
+  const poweredFlip=automatic&&craft.kind==='ship'&&order.phase==='Landing flip'
+  const flipAlignment=dot(craft.forward,order.target)
+  const flipPower=poweredFlip?Math.max(.16,Math.min(order.throttle,.20+.80*clamp(flipAlignment/.88,0,1))):0
   if(automatic){
     const turningForBoostback=order.phase==='Separation flip'||order.phase==='Boostback alignment'
     const turningForCatch=height<1200&&(recovering||craft.landingStart!==undefined)
-    const rate=order.phase==='Landing flip'?37:turningForCatch?30:turningForBoostback?25:12
+    const rate=poweredFlip?(craft.fuel>0?37:0):turningForCatch?30:turningForBoostback?25:12
     craft.forward=turnTowards(craft.forward,order.target,rad(rate)*dt)
     craft.roll*=Math.exp(-dt)
   } else {
@@ -906,7 +977,7 @@ function fly(session:Session,craft:Craft,dt:number) {
   const poweredStagingTurn=order.phase==='Separation flip'||(order.phase==='Ship ascent'&&elapsedSinceRelease<12)
   const terminalApproach=(recovering&&height<650)||order.phase==='Landing flip'||order.phase==='Final descent'
   const requiredAlignment=craft.burn ? .9997 : terminalApproach ? .88 : .975
-  const autoThrottle=poweredStagingTurn||alignment>requiredAlignment?order.throttle:0
+  const autoThrottle=poweredFlip?flipPower:poweredStagingTurn||alignment>requiredAlignment?order.throttle:0
   const command=separationClearance?order.throttle:automatic?autoThrottle:craft.command.throttle
   const engines=automatic||separationClearance?order.engines:Math.min(cfg.engines,craft.manualEngines??order.engines)
   const available=engines*cfg.engineThrust
@@ -917,7 +988,8 @@ function fly(session:Session,craft:Craft,dt:number) {
   const thrust=throttle*available
   const assembly=craft.dockedTo?session.ships.find(v=>v.id===craft.dockedTo):undefined
   const shipMass=mass(craft)+(assembly?mass(assembly):0)
-  const thrustAcceleration=scale(craft.forward,thrust/shipMass)
+  craft.thrustDirection=poweredFlip&&thrust>0?turnTowards(craft.forward,order.target,rad(12)):undefined
+  const thrustAcceleration=scale(craft.thrustDirection??craft.forward,thrust/shipMass)
   const drag=plus(scale(unit(f.air),-craft.q*craft.reef/shipMass),automatic?order.lift??[0,0,0]:[0,0,0])
   const g=scale(f.up,-f.g)
   const consumption=thrust/(cfg.isp*standardGravity)

@@ -216,7 +216,7 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
     const fx=basis[0]*x+basis[3]*y+basis[6]*z,fy=basis[1]*x+basis[4]*y+basis[7]*z,fz=basis[2]*x+basis[5]*y+basis[8]*z
     const subLongitude=Math.atan2(fy,fx)*degrees,subLatitude=Math.asin(Math.max(-1,Math.min(1,fz/radial)))*degrees
     const radiusOfView=Math.acos(Math.min(1,planet.radius/radial))*degrees+.04
-    const layers=planet.earth?[...surfaceImagery(subLatitude,subLongitude,heightAbove,planet.destination),...terrainCoverage]
+    const layers=planet.earth?[...surfaceImagery(subLatitude,subLongitude,heightAbove),...terrainCoverage]
       .filter(layer=>(layer.range===0||heightAbove<layer.range)&&subLatitude>=layer.south-radiusOfView&&subLatitude<=layer.north+radiusOfView&&
         subLongitude>=layer.west-radiusOfView*1.5&&subLongitude<=layer.east+radiusOfView*1.5)
       .sort((a,b)=>earthTileOrder(a)-earthTileOrder(b))
@@ -362,14 +362,14 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
 
   }
 
-  function drawPlume(stack:T.Group,power:number,width:number,height:number,camera:T.PerspectiveCamera,profile:ReturnType<typeof plumeProfile>,clock:number) {
+  function drawPlume(stack:T.Group,power:number,axis:T.Vector3,width:number,height:number,camera:T.PerspectiveCamera,profile:ReturnType<typeof plumeProfile>,clock:number) {
     if(power>0){
       const base=rotation.copy(stack.position).applyMatrix4(viewProjection)
       const originX=(base.x*.5+.5)*width,originY=(.5-base.y*.5)*height
       const startDepth=vertex.copy(stack.position).applyMatrix4(camera.matrixWorldInverse).z
-      const endDepth=vertex.set(0,-profile.length,0).applyMatrix4(stack.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z
+      const endDepth=vertex.copy(axis).multiplyScalar(-profile.length).applyMatrix4(stack.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z
       const cutoff=endDepth>-camera.near&&endDepth>startDepth?Math.max(.05,Math.min(1,(-camera.near-startDepth)/(endDepth-startDepth)*.75)):1
-      const tip=vertex.set(0,-profile.length*cutoff,0).applyMatrix4(stack.matrixWorld).applyMatrix4(viewProjection)
+      const tip=vertex.copy(axis).multiplyScalar(-profile.length*cutoff).applyMatrix4(stack.matrixWorld).applyMatrix4(viewProjection)
       if(base.z>=-1&&base.z<1&&tip.z>=-1&&tip.z<1){
         const x=(tip.x*.5+.5)*width,y=(.5-tip.y*.5)*height,length=Math.min(height*1.5,Math.hypot(x-originX,y-originY))
         const cameraDistance=camera.position.distanceTo(stack.position)
@@ -453,7 +453,7 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
     backdropChanged() { return imageDirty },
     setPixelRatio(value:number) { pixelRatio = Math.min(value, 1.25) },
     setSize(width:number,height:number) { canvas.width=Math.floor(width*pixelRatio); canvas.height=Math.floor(height*pixelRatio) },
-    render(camera:T.PerspectiveCamera, pad:T.Group, smoke:T.Sprite[], planet:PlanetFrame,terrain:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>[],plumes:{stage:T.Group;power:number;profile:ReturnType<typeof plumeProfile>}[],quality:QualityLevel,clock:number) {
+    render(camera:T.PerspectiveCamera, pad:T.Group, smoke:T.Sprite[], planet:PlanetFrame,terrain:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>[],plumes:{stage:T.Group;power:number;axis:T.Vector3;profile:ReturnType<typeof plumeProfile>}[],quality:QualityLevel,clock:number) {
       const width=canvas.width, height=canvas.height
       camera.updateMatrixWorld()
       pad.updateMatrixWorld(true)
@@ -489,7 +489,7 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
             drawPhoto(image,cityUV,p[a],p[a+1],p[b],p[b+1],p[c],p[c+1],.94)
         }
       }
-      for(const {stage,power,profile} of plumes)drawPlume(stage,power,width,height,camera,profile,clock)
+      for(const {stage,power,axis,profile} of plumes)drawPlume(stage,power,axis,width,height,camera,profile,clock)
       drawSprites(smoke,width,height,camera)
     },
   }

@@ -1,9 +1,10 @@
 import * as T from 'three'
-import { bodyFor, catchPinHeight, catchRailHeight, landingSites, pointOnBody, shipCatchHeight, shipCatchPinHeight, shipTowerLongitude, type Craft } from './session'
+import { bodyFor, catchPinHeight, catchRailHeight, earthRouteTarget, pointOnBody, shipCatchHeight, shipCatchPinHeight, shipTowerLongitude, type Craft } from './session'
 import { condensationStrength, padSequence, plumeProfile, smooth, smokeTexture, sprayPressure, waterDropletTexture } from './flight-effects'
 import { createPlanetBackdrop, solarDirection, type PlanetFrame } from './planet-view'
 import { bodies, ephemeris } from './orbit'
 import { coordinates } from './geography'
+import { prefetchLandingImagery } from './earth-image'
 import { terrainLayers } from './terrain-layer'
 import { engineLayout } from './engines'
 import { createTrajectoryRenderer, type TrajectoryOverlay } from './flight-trajectory'
@@ -746,6 +747,7 @@ export function createScene(canvas: HTMLCanvasElement) {
   const viewOffset=new T.Vector3()
   const viewAim=new T.Vector3()
   let previousView='';let previousId=-1
+  const landingCameraSide=new T.Vector3(1,0,0)
 
   function draw(flight: Craft, mode: CameraView, quality: Quality, dt: number, clean: boolean, companion?:Craft, trajectory?:TrajectoryOverlay) {
     const w=canvas.clientWidth, h=canvas.clientHeight
@@ -801,13 +803,14 @@ export function createScene(canvas: HTMLCanvasElement) {
     const moonWorld=ephemeris(bodies.Moon,flight.elapsed,flight.orbitNormal).position
     const moonRelative=flight.primary==='Earth'?minus(moonWorld,flight.position):[0,0,0] as Vector
     const moonDistance=norm(moonRelative)
-    const route=flight.config.earthDestination
-    const [landingLat,landingLon]=route?landingSites[route]:[undefined,undefined]
-    const destination=flight.goal?.type==='land'?flight.goal:
-      landingLat!==undefined&&landingLon!==undefined?{latitude:landingLat,longitude:landingLon}:undefined
+    const destination=flight.goal?.type==='land'?flight.goal:earthRouteTarget(flight.config)
+    if(primary.name==='Earth'&&destination){
+      const track=flight.goal?.type==='land'?flight.landingTrack??[]:[]
+      prefetchLandingImagery(destination,track,flight.elapsed)
+    }
     const backdrop:PlanetFrame={body:primary.name,radius:primary.radius,center:new T.Vector3(0,-norm(flight.position),0),basis,
       sun:sunVector,moon:toLocal(unit(moonRelative)),moonRadius:moonDistance?Math.asin(bodies.Moon.radius/moonDistance):0,
-      earth:primary.name==='Earth',lunarSurface:primary.name==='Moon',martianSurface:primary.name==='Mars',atmosphere:!!primary.atmosphere,destination,color:new T.Color(primary.color)}
+      earth:primary.name==='Earth',lunarSurface:primary.name==='Moon',martianSurface:primary.name==='Mars',atmosphere:!!primary.atmosphere,color:new T.Color(primary.color)}
     const lit=smooth(-.14,.10,sunVector.y)
     const twilight=1-smooth(.02,.38,sunVector.y)
     const siteLighting=launchSite&&physicalHeight<1300?(1-lit)*1550:0
@@ -1047,7 +1050,7 @@ export function createScene(canvas: HTMLCanvasElement) {
 
     const dawn=flight.status==='orbit'&&backdrop.earth&&dot(solarDirection(flight.elapsed),airVelocity)>0
       && Math.abs(sunVector.y+Math.sqrt(Math.max(0,1-(primary.radius/norm(flight.position))**2)))<.047
-    const view=mode==='Broadcast' ? (flight.phase==='Tower catch'||(flight.phase==='Landing burn'||viewingShipTower&&flight.phase==='Final descent')&&physicalHeight<340 ? 'Tower' : dawn ? 'Sun' : flight.kind==='booster'&&flight.engineCount>0&&flight.phase==='Boostback' ? 'Aft' : (flight.hotStage!==undefined||flight.stagedAt!==undefined&&stagedSeconds<13) ? 'Staging' : flight.flightTime<8 ? 'Ground' : flight.flightTime<24 ? 'Drone' : 'Chase') : mode
+    const view=mode==='Broadcast' ? (flight.phase==='Tower catch'||(flight.phase==='Landing burn'||viewingShipTower&&flight.phase==='Final descent')&&physicalHeight<340 ? 'Tower' : dawn ? 'Sun' : flight.kind==='booster'&&flight.engineCount>0&&flight.phase==='Boostback' ? 'Aft' : (flight.hotStage!==undefined||flight.stagedAt!==undefined&&stagedSeconds<13) ? 'Staging' : flight.kind==='ship'&&physicalHeight<3500&&['Belly flop','Landing flip','Final descent'].includes(flight.phase) ? 'Landing' : flight.flightTime<8 ? 'Ground' : flight.flightTime<24 ? 'Drone' : 'Chase') : mode
     const fov=view==='Moon'?7:view==='Sun'?21:39
     if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix()}
     const narrow=camera.aspect<1.2
@@ -1069,6 +1072,14 @@ export function createScene(canvas: HTMLCanvasElement) {
         gaze.add(new T.Vector3(10,bodyHeight*.13,0))
         offset.copy(new T.Vector3(112,108,151).add(padPosition).add(viewingShipTower?recoveryTower.pad.position:new T.Vector3()).sub(gaze))
       }
+    } else if(view==='Landing') {
+      if(view!==previousView||previousId!==flight.id||flight.phase==='Belly flop'){
+        const side=new T.Vector3().crossVectors(UP,longAxis)
+        if(side.lengthSq()>.1)landingCameraSide.copy(side.normalize())
+      }
+      gaze.addScaledVector(longAxis,bodyHeight*.44)
+      offset.copy(landingCameraSide).multiplyScalar(narrow?103:115)
+      offset.addScaledVector(longAxis,-15).addScaledVector(UP,23)
     } else if(view==='Aft') {
       gaze.add(new T.Vector3(0,4,0).applyQuaternion(stack.quaternion))
       offset.set(21,-50,23).applyQuaternion(stack.quaternion)
@@ -1132,29 +1143,34 @@ export function createScene(canvas: HTMLCanvasElement) {
       const power=craft.throttle
       stage.flame.visible=power>0
       const profile=plumeProfile(meters,craft.engineCount,power,craft.kind==='ship')
-      const upFraction=dot(unit(craft.position),craft.forward)
+      const thrust=craft.thrustDirection??craft.forward
+      const upFraction=dot(unit(craft.position),thrust)
       const groundGap=meters+(craft.kind==='stack'&&launchSite?16:0)
       if(upFraction>.1)profile.length=Math.min(profile.length,Math.max(2,groundGap/upFraction))
       profile.rings*=smooth(18,74,profile.length)
       const lateral=camera.position.clone().sub(stage.stack.position).applyQuaternion(stage.stack.quaternion.clone().invert())
-      stage.flame.rotation.y=Math.atan2(lateral.x,lateral.z)
+      const axis=toLocal(thrust).normalize().applyQuaternion(stage.stack.quaternion.clone().invert())
+      const gimbal=new T.Quaternion().setFromUnitVectors(UP,axis)
+      lateral.applyQuaternion(gimbal.clone().invert())
+      stage.flame.quaternion.copy(gimbal).multiply(new T.Quaternion().setFromAxisAngle(UP,Math.atan2(lateral.x,lateral.z)))
       stage.flame.scale.set(profile.width*.66,profile.length,1)
+      stage.flameMaterial.blending=craft.thrustDirection?T.NormalBlending:T.AdditiveBlending
       const u=stage.flameMaterial.uniforms
-      u.clock.value=craft.elapsed;u.power.value=Math.min(1,power*1.32);u.warmth.value=profile.warmth;u.spread.value=profile.spread;u.rings.value=profile.rings
+      u.clock.value=craft.elapsed;u.power.value=Math.min(1,(craft.thrustDirection?Math.sqrt(power):power)*1.32);u.warmth.value=profile.warmth;u.spread.value=profile.spread;u.rings.value=profile.rings
       const active=craft.activeEngines
       for(const [index,emitter] of stage.emitters.entries())
         emitter.visible=power>0&&(active?active.includes(index):index<craft.engineCount)
       const upperLit=hotStageShipThrottle(craft)>0
       for(const emitter of stage.shipEmitters)emitter.visible=upperLit
       stage.light.intensity=power*(1300+profile.warmth*1500)
-      return profile
+      return {profile,axis}
     }
     const exhaust=aimPlume(fleets[flight.kind],flight,physicalHeight)
-    const plumes=[{stage:stack,power,profile:exhaust}]
+    const plumes=[{stage:stack,power,...exhaust}]
     if(companion&&companion.kind!=='stack'&&otherStages[companion.kind].stack.visible){
       const stage=otherStages[companion.kind]
-      const profile=aimPlume(stage,companion,norm(companion.position)-primary.radius)
-      plumes.push({stage:stage.stack,power:companion.throttle,profile})
+      const companionExhaust=aimPlume(stage,companion,norm(companion.position)-primary.radius)
+      plumes.push({stage:stage.stack,power:companion.throttle,...companionExhaust})
     }
     const renderStart=performance.now()
     if(renderer)planet.update(camera,backdrop)

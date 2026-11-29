@@ -24,7 +24,6 @@ export type PlanetFrame = {
   martianSurface:boolean
   atmosphere:boolean
   color:T.Color
-  destination?:{latitude:number;longitude:number}
 }
 export const cloudHeights=[1900,3950,7100] as const
 
@@ -388,7 +387,7 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
           if(needed&&lat>south-horizon&&lat<north+horizon&&lon>west-horizon*1.5&&lon<east+horizon*1.5)map(key).load()
         }
         if(u.uEye.value.length()<1.30){
-          const tiles=surfaceImagery(lat,lon,altitude,frame.destination)
+          const tiles=surfaceImagery(lat,lon,altitude)
           tiles.forEach((tile,index)=>useWorldTile(slots[index],tile))
         }
       }
