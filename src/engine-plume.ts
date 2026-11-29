@@ -93,13 +93,15 @@ export function enginePlumes(layout:'booster'|'ship',active:readonly number[],po
     }))
     // The merged wake starts inside the ring of jets and carries their combined
     // silhouette downstream as the individual shock cells lose definition.
-    individual.unshift({
+    const wake={
       origin:wakeOrigin,axis:meanAxis,
-      radius:Math.max(1.2,radius)*(booster?.90:1),spread:booster?.022+.17*relief:.010+.058*relief,
+      radius:Math.max(1.2,radius)*(booster?1.12:1),spread:booster?.036+.22*relief:.010+.058*relief,
       mixing:booster?0:Infinity,length,
       power:Math.sqrt(power)*(.76+.20*formation)*(1-.70*flip),
       warmth:profile.warmth,rings:0,cells:0,seed:44,mixed:true,
-    })
+    }
+    if(booster)individual.push(wake)
+    else individual.unshift(wake)
   }
   return individual
 }
@@ -193,6 +195,24 @@ export function makePlumeMesh(){
         float opacity=params.x*envelope*merge*
           (veil*(.42+.27*eddy+.20*filaments+wake*.58)+axis*(nearExit*.30+mixed*.26)+shock*.39)*
           (1.-overlap*mix(.43,.80,params.y))*(1.-wake*dilution*.53)*mix(1.,.55+.64*turbulentHeat,wake);
+        if(wake>.5){
+          // The merged booster exhaust fills the cross-section. Carry broad
+          // eddies downstream at a slower rate than the nozzle filaments.
+          float drift=noise2(vec2(t*9.-clock*1.8,17.));
+          float r=radial+(drift-.5)*smoothstep(.03,.65,t)*.58;
+          float billow=noise2(vec2(r*3.+drift,t*24.-clock*4.));
+          float detail=noise2(vec2(r*8.+2.*billow,t*54.-clock*9.));
+          float grain=.68*billow+.32*detail;
+          float edgeRadius=.90+(grain-.5)*(.25+.60*t);
+          float crossFade=1.-smoothstep(edgeRadius*.37,edgeRadius*1.30,abs(r));
+          float hot=(1.-smoothstep(.28,1.13,abs(r)))*smoothstep(.18,.83,grain);
+          vec3 shell=mix(vec3(.78,.52,.91),vec3(1.,.49,.36),smoothstep(.05,.80,t));
+          emission=mix(shell,vec3(1.,.80,.91),hot*.91);
+          opacity=params.x*merge*crossFade*(.60+.39*grain)*
+                  (1.-smoothstep(.36,.99,t+(grain-.5)*.18));
+        }else if(mixed<.5&&shape.w<1.){
+          opacity*=1.-.78*overlap;
+        }
         gl_FragColor=vec4(emission,clamp(opacity,0.,1.));
       }`,
   })
