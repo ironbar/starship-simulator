@@ -504,7 +504,9 @@ kbd { display: inline-block; border: 1px solid #ffffff2b; background: #0f131b; b
   .view-flight .dial-info strong { font-size:clamp(12px,3vw,17px); }
   .view-flight .broadcast-event span,.view-flight .broadcast-flight-name { font-size:clamp(7px,1.4vw,9px); }
   .view-flight .telemetry-bottom { display:flex; min-height:21px; font-size:8px; }
-  .view-flight .telemetry-top { display:none; }
+  .view-flight .telemetry-top { top:2px; right:5px; }
+  .view-flight .telemetry-top:not(:has(.telemetry-paused)),
+  .view-flight .telemetry-top button { display:none; }
   .view-flight .flight-summary { display:none; }
   .view-flight.hud-cinematic { --scene-height: clamp(220px, 67svh, 700px); }
   .view-flight.hud-hidden .stage { padding-top:0; height:max(220px,calc(100svh - 87px)); }
