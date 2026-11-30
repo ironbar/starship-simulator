@@ -23,6 +23,7 @@ export type Session = {
   message:string
 }
 export const stagingReserve=610_000
+const oceanStagingReserve=485_000
 export const catchHeight=66
 export const catchPinHeight=63
 export const shipCatchHeight=58
@@ -279,8 +280,11 @@ function entryDragArea(height:number,speed:number,q:number,massKg:number,ocean=f
     const fraction=clamp((height-from)/(to-from),0,1)
     return fraction*fraction*(3-2*fraction)
   }
+  // The high-altitude fit accounts for drag the single-scale-height
+  // atmosphere misses. Fade it into the existing lower-atmosphere trim.
+  const upperEntry=1250*ramp(70000,90000)*(1-ramp(111000,147000))
   const broadside=ocean
-    ?64+800*(1-ramp(83000,129000))+136*(1-ramp(12000,30000))
+    ?64+800*(1-ramp(102000,142000))+136*(1-ramp(12000,30000))+upperEntry
     :64+266*(1-ramp(78000,110000))+670*(1-ramp(12000,30000))
   // Approximate attitude trim at high dynamic pressure. The low-speed
   // broadside model still governs the belly flop and terminal descent.
@@ -614,7 +618,7 @@ function planDirectLanding(session:Session,ship:Craft,{site,latitude,longitude}:
   return false
 }
 
-const oceanHandoff=220
+const oceanHandoff=202
 const oceanApogeeLimit=255000
 
 function planIndianOceanFlight(ship:Craft,epoch:number){
@@ -623,8 +627,8 @@ function planIndianOceanFlight(ship:Craft,epoch:number){
   const body=bodies.Earth
   // The preset's reference impulse was fitted to a continuous burn and a
   // low coast arc. Rotate it with Earth so repeat launches use the same track.
-  const referenceEpoch=360.21666666657
-  const referenceImpulse:Vector=[3988.0310730087754,-930,-443.4784212403233]
+  const referenceEpoch=360.41666666659
+  const referenceImpulse:Vector=[3757.5472518064867,-745.7095787560995,-580.4613870843464]
   const rotation=body.rotation*(epoch-referenceEpoch)
   const cos=Math.cos(rotation),sin=Math.sin(rotation)
   const [x,y,z]=referenceImpulse
@@ -947,7 +951,7 @@ function fly(session:Session,craft:Craft,dt:number) {
   craft.reef=vehicle.dragArea
   if(recovering){
     craft.reef=craft.recovery==='approach'&&craft.landingStart===undefined&&height<65000?260:55
-  }else if(craft.goal?.type==='land'&&body.atmosphere&&height<(oceanEntry?129000:110000)){
+  }else if(craft.goal?.type==='land'&&body.atmosphere&&height<(oceanEntry?147000:110000)){
     const area=entryDragArea(height,norm(f.air),craft.q,mass(craft),oceanEntry)
     const broadside=1-Math.abs(dot(craft.forward,unit(f.air)))
     craft.reef=craft.landingStart===undefined?area:vehicle.dragArea+(area-vehicle.dragArea)*broadside**2
@@ -1301,7 +1305,7 @@ function advanceStep(session:Session,dt:number) {
         continue
       }
       craft.phase=craft.status==='impact'?'Surface impact':craft.status==='cutoff'?'Booster cutoff':craft.status==='flight'?'Stack ascent':craft.status==='ignition'?'Ignition':'Countdown'
-      if(craft.status==='flight' && craft.config.mode==='Autopilot' && altitude(craft)>20_000 && craft.fuel<stagingReserve)separate(session,craft)
+      if(craft.status==='flight' && craft.config.mode==='Autopilot' && altitude(craft)>20_000 && craft.fuel<(craft.config.earthDestination==='Indian Ocean'?oceanStagingReserve:stagingReserve))separate(session,craft)
       continue
     }
     if(craft.status==='caught'||craft.status==='landed'){

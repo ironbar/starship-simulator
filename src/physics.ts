@@ -140,7 +140,10 @@ export function stepFlight(flight: State, dt = stepSeconds) {
     if(flight.events)flight.events['Max Q']=flight.flightTime
   }
 
-  const tilt = rad(clamp((altitude - 320) / 1700, 0, 66))
+  const oceanAutopilot=flight.config.earthDestination==='Indian Ocean'&&flight.config.mode==='Autopilot'
+  const pitchProgress=clamp((flight.flightTime-60)/65,0,1)
+  const extraTilt=oceanAutopilot?34*pitchProgress*pitchProgress*(3-2*pitchProgress):0
+  const tilt=rad(clamp((altitude-320)/1700+extraTilt,0,oceanAutopilot?78:66))
   const eastHeading = flight.config.inclination === undefined ? 1 : clamp(Math.cos(rad(flight.config.inclination)) / Math.cos(starbase.latitude), -.99999, 1)
   const bearing=plus(scale(localEast,eastHeading),scale(localNorth,(flight.config.southbound?-1:1)*Math.sqrt(Math.max(0,1-eastHeading**2))))
   flight.guidance = plus(scale(localUp, Math.cos(tilt)), scale(bearing, Math.sin(tilt)))
@@ -172,14 +175,20 @@ export function stepFlight(flight: State, dt = stepSeconds) {
 
   let boosterEngines=flight.hotStage?3:vehicle.booster.engines
   let requestedThrust=boosterEngines*vehicle.booster.engineThrust*nominal*ramp
-  if(flight.hotStage!==undefined&&flight.config.earthDestination==='Indian Ocean'&&flight.config.mode==='Autopilot'){
-    // Blend out the intermediate engine ring as Starship builds thrust.
-    // Account for gravity and drag projected along the direction of travel.
+  if(oceanAutopilot&&(flight.hotStage!==undefined||flight.flightTime>55)){
     const along=unit(airRelative)
     const projection=Math.max(.2,dot(flight.forward,along))
-    const need=mass*(.35-dot(gravity(flight.position),along))+flight.q*vehicle.dragArea
-    requestedThrust=clamp(need/projection-upperThrust,requestedThrust,13*vehicle.booster.engineThrust)
-    boosterEngines=requestedThrust>3*vehicle.booster.engineThrust?13:3
+    const loss=-dot(gravity(flight.position),along)
+    const drag=flight.q*vehicle.dragArea
+    if(flight.hotStage===undefined){
+      // Hold a steady ascent acceleration as the booster burns off mass.
+      requestedThrust=Math.min(requestedThrust,(mass*(13+loss)+drag)/projection)
+    }else{
+      // Blend out the intermediate engine ring as Starship builds thrust.
+      const need=mass*(.35+loss)+drag
+      requestedThrust=clamp(need/projection-upperThrust,requestedThrust,13*vehicle.booster.engineThrust)
+      boosterEngines=requestedThrust>3*vehicle.booster.engineThrust?13:3
+    }
   }
   const thrust = Math.min(requestedThrust,flight.fuel * vehicle.booster.isp * standardGravity / dt)
   flight.shipFuel = Math.max(0, upperFuel - upperThrust * dt / upperExhaustSpeed)

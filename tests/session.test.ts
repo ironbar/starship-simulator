@@ -251,6 +251,9 @@ for(const skip of [false,true]){
     let apogee=0, coastStarted=false, cutoffTime=0, carry=0, fastestAscent=0
     let speedSample:[number,number]|undefined
     let peakDeceleration=0
+    let speedAt160:number|undefined
+    let speedAt220:number|undefined
+    let earlyBrakingTime:number|undefined
     const observe=()=>{
       assert.notEqual(ship.status,'orbit',session.message)
       assert.notEqual(ship.status,'impact')
@@ -260,6 +263,9 @@ for(const skip of [false,true]){
         cutoffTime=ship.flightTime
       }
       const speed=telemetry(ship).speed
+      if(ship.flightTime>=160)speedAt160??=speed
+      if(ship.flightTime>=220)speedAt220??=speed
+      if(coastStarted&&ship.flightTime>2400&&speed<=26000/3.6)earlyBrakingTime??=ship.flightTime
       if(!coastStarted){
         fastestAscent=Math.max(fastestAscent,speed)
         assert.ok(speed>=fastestAscent-.1,'Powered speed fell during '+ship.phase)
@@ -281,7 +287,12 @@ for(const skip of [false,true]){
     }
     assert.ok(coastStarted)
     assert.ok(cutoffTime>430&&cutoffTime<485)
-    assert.ok(apogee>205000&&apogee<225000,'Apogee was '+apogee)
+    const separation=ship.events?.['Stage sep']??0
+    assert.ok(separation>140&&separation<155,'Separation was at '+separation)
+    assert.ok(speedAt220!==undefined&&speedAt160!==undefined&&speedAt220-speedAt160>400,
+      'Upper-stage acceleration must stay strong after separation')
+    assert.ok(apogee>195000&&apogee<215000,'Apogee was '+apogee)
+    assert.ok(earlyBrakingTime!==undefined&&earlyBrakingTime<3150,'Reentry braking started too late')
     assert.ok(peakDeceleration>10&&peakDeceleration<20,'Peak entry deceleration was '+peakDeceleration)
     assert.ok(ship.landingTrack && ship.landingTrack.some(point=>point.altitude>200000))
     assert.equal(ship.phase,'Indian Ocean splashdown',session.message)
