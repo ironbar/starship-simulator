@@ -14,7 +14,7 @@ export type Goal =
 export type LandingTrackPoint = EarthCoordinates & {at:number; altitude:number}
 export type Craft = State & {
   id:number; kind:'stack'|'booster'|'ship'; primary:string; phase:string; name:string
-  burn?:Burn; goal?:Goal; landingTrack?:readonly LandingTrackPoint[]; thrustDirection?:Vector; reef?:number; latitude?:number; longitude?:number
+  burn?:Burn; goal?:Goal; landingTrack?:readonly LandingTrackPoint[]; thrustDirection?:Vector; reef?:number; entryBlend?:number; latitude?:number; longitude?:number
   recovery?:'return'|'approach'; boostStart?:number; landingStart?:number; landingCenter?:boolean; aeroDeflection?:number; catchTower?:'ship'|'booster'; caughtAt?:number; boostTaper?:number; orbitNormal?:Vector; padEpoch?:number; launchReference?:number; dockOffset?:number; targetId?:number
 }
 export type Session = {
@@ -208,7 +208,7 @@ function approach(craft:Craft, body:Body, t:number, latitude:number, longitude:n
   const heading=unit(difference)
   if(tower && craft.recovery==='return') {
     const eta=(frame.vertical+Math.sqrt(frame.vertical**2+2*frame.g*remainingHeight))/frame.g
-    const returnVelocity=scale(difference,1/Math.max(30,eta*.91))
+    const returnVelocity=scale(difference,1/Math.max(30,eta*.935))
     // Cancel enough of the ascent velocity during boostback to avoid a high,
     // slow ballistic arc. Lateral guidance still targets the rotating tower.
     const change=plus(minus(returnVelocity,horizontal),scale(frame.up,-Math.max(0,frame.vertical-555)))
@@ -275,37 +275,43 @@ function approach(craft:Craft, body:Body, t:number, latitude:number, longitude:n
   }
 }
 
-function entryDragArea(height:number,speed:number,q:number,massKg:number,ocean=false){
+const entryModelCeiling=147000
+
+function hypersonicEntryWeight(speed:number,vertical:number){
+  const fast=clamp((speed-5300)/1450,0,1)
+  const shallow=clamp((.12-Math.max(0,-vertical)/Math.max(1,speed))/.075,0,1)
+  return fast*fast*(3-2*fast)*shallow*shallow*(3-2*shallow)
+}
+
+function entryDragArea(height:number,speed:number,q:number,massKg:number,energy:number){
   const ramp=(from:number,to:number)=>{
     const fraction=clamp((height-from)/(to-from),0,1)
     return fraction*fraction*(3-2*fraction)
   }
-  // Effective drag fit for the opening of Indian Ocean entry. Shape it by
-  // airspeed and altitude so it fades before the lower-atmosphere trim.
+  // The hypersonic drag rise fades before the lower-atmosphere trim.
   const earlyEntryDrag=3200*Math.exp(-(((speed-7030)/320)**2))
   const upperEntry=(2500+earlyEntryDrag)*ramp(70000,90000)*(1-ramp(111000,147000))
-  const broadside=ocean
-    ?64+800*(1-ramp(102000,142000))+136*(1-ramp(12000,30000))+upperEntry
-    :64+266*(1-ramp(78000,110000))+670*(1-ramp(12000,30000))
-  // Approximate attitude trim at high dynamic pressure. The low-speed
-  // broadside model still governs the belly flop and terminal descent.
-  const fraction=ocean?clamp((speed-120)/130,0,1):clamp((speed-650)/1100,0,1)
-  const trim=ocean?fraction*fraction*(3-2*fraction):fraction
+  const highArea=64+800*(1-ramp(102000,142000))+136*(1-ramp(12000,30000))+upperEntry
+  const lowArea=64+266*(1-ramp(78000,110000))+670*(1-ramp(12000,30000))
+  const slowTrim=clamp((speed-650)/1100,0,1)
+  const fastTrim=clamp((speed-120)/130,0,1)
   const loadArea=6*standardGravity*massKg/Math.max(1,q)
   const transonic=clamp((1500-speed)/1050,0,1)
   const loadLimit=(1.93+.52*transonic*transonic*(3-2*transonic))*standardGravity
   const areaLimit=loadLimit*massKg/Math.max(1,q)
-  const trimmed=ocean?broadside/(1+(broadside/areaLimit)**3)**(1/3):Math.min(broadside,loadArea)
-  return broadside+(trimmed-broadside)*trim
+  const slowDrag=lowArea+(Math.min(lowArea,loadArea)-lowArea)*slowTrim
+  const fastDrag=highArea+(highArea/(1+(highArea/areaLimit)**3)**(1/3)-highArea)*fastTrim**2*(3-2*fastTrim)
+  return slowDrag+(fastDrag-slowDrag)*energy
 }
 
-function entryLift(up:Vector,flow:Vector,speed:number,drag:number,ocean=false){
+function entryLift(up:Vector,flow:Vector,speed:number,drag:number,energy:number){
   const authority=clamp((speed-950)/2100,0,1)
   // Use more lift at the start of entry, then blend it out as speed falls
   // so the trajectory can descend into the thicker atmosphere.
   const hypersonic=clamp((speed-6250)/1050,0,1)
   const earlyLift=.28*hypersonic*hypersonic*(3-2*hypersonic)
-  const liftToDrag=ocean ? .25+.14*clamp((6800-speed)/1500,0,1)+earlyLift : .28
+  const hypersonicLift=.25+.14*clamp((6800-speed)/1500,0,1)+earlyLift
+  const liftToDrag=.28+(hypersonicLift-.28)*energy
   return scale(unit(tangent(up,flow)),drag*liftToDrag*authority)
 }
 
@@ -347,12 +353,12 @@ function atmosphericApproach(craft:Craft,body:Body,time:number,goal:Extract<Goal
   const targetVelocity=scale(unit(error),Math.min(240,norm(error)/Math.max(4,lead*.68)))
   const correction=scale(minus(targetVelocity,frame.horizontal),1/Math.max(2,lead*.18))
   const aero=craft.q*(craft.reef??330)/mass(craft)
-  const ocean=goal.site==='Indian Ocean'
-  const liftingEntry=entryLift(frame.up,direction,speed,aero,ocean)
+  const energy=craft.entryBlend??hypersonicEntryWeight(speed,frame.vertical)
+  const liftingEntry=entryLift(frame.up,direction,speed,aero,energy)
   const steeringLift=scale(unit(tangent(correction,direction)),Math.min(norm(correction),aero*.47))
-  const steeringBlend=ocean
-    ? clamp((1050-speed)/650,0,1)*clamp((43000-height)/17000,0,1)
-    : height<26000&&speed<1150?1:0
+  const lowSteering=height<26000&&speed<1150?1:0
+  const highSteering=clamp((1050-speed)/650,0,1)*clamp((43000-height)/17000,0,1)
+  const steeringBlend=lowSteering+(highSteering-lowSteering)*energy
   const lift=plus(scale(liftingEntry,1-steeringBlend),scale(steeringLift,steeringBlend))
   const belly=unit(tangent(frame.up,direction))
   const horizontal=unit(tangent(belly,frame.up))
@@ -370,9 +376,11 @@ function upperAscent(craft:Craft,body:Body) {
   const error=planned-altitude(craft)
   const requestedVertical=clamp(error*.008,-360,700)
   const gravityLoss=f.g-horizontal**2/f.r
-  const tilt=clamp((gravityLoss+(requestedVertical-f.vertical)*.026)/(vehicle.ship.engines*vehicle.ship.engineThrust/mass(craft)),-.83,.85)
+  // Damp radial velocity as the ship approaches insertion speed.
+  const insertionDamping=.026+.055*clamp((horizontal-orbitalV+900)/850,0,1)
+  const tilt=clamp((gravityLoss+(requestedVertical-f.vertical)*insertionDamping)/(vehicle.ship.engines*vehicle.ship.engineThrust/mass(craft)),-.83,.85)
   let target=plus(scale(parallel(craft),Math.sqrt(1-tilt*tilt)),scale(f.up,tilt))
-  if(craft.config.earthDestination==='Indian Ocean'&&craft.config.mode==='Autopilot'){
+  if(craft.config.mode==='Autopilot'){
     // Keep enough thrust projected along the velocity while pitching over.
     const along=unit(f.air)
     const thrust=vehicle.ship.engines*vehicle.ship.engineThrust
@@ -544,12 +552,19 @@ function predictEntry(position:Vector,velocity:Vector,body:Body, duration:number
   let t=0
   let p=position,v=velocity
   const dt=.75
-  while(t<duration*1.25 && norm(p)-body.radius>106000){
+  let energy:number|undefined
+  while(t<duration*1.25){
+    const height=norm(p)-body.radius
+    if(height<=entryModelCeiling&&energy===undefined){
+      const air=minus(v,surfaceVelocity(p,body))
+      energy=hypersonicEntryWeight(norm(air),dot(air,unit(p)))
+    }
+    if(height<=(energy?entryModelCeiling:106000))break
     const step=Math.min(14,duration*1.25-t)
     const next=coast(p,v,body,step)
     p=next.position;v=next.velocity;t+=step
   }
-  if(norm(p)-body.radius>106000)return null
+  if(energy===undefined||norm(p)-body.radius>(energy?entryModelCeiling:106000))return null
   for(let i=0;i<2500;i++){
     const r=norm(p), height=r-body.radius
     const relative=minus(v,surfaceVelocity(p,body))
@@ -560,7 +575,7 @@ function predictEntry(position:Vector,velocity:Vector,body:Body, duration:number
       const correction=tangent(minus(target,ahead),up)
       return {correction,error:norm(correction)}
     }
-    if(height>120000){
+    if(height>(energy>.5?entryModelCeiling:120000)){
       const step=Math.min(12,duration*1.4-t)
       if(step<=0)return null
       const next=coast(p,v,body,step)
@@ -569,8 +584,8 @@ function predictEntry(position:Vector,velocity:Vector,body:Body, duration:number
     }
     const q=.5*body.atmosphere[0]*Math.exp(-Math.max(0,height)/body.atmosphere[1])*dot(relative,relative)
     const flow=unit(relative)
-    const drag=q*entryDragArea(height,norm(relative),q,massKg)/massKg
-    const dv=plus(plus(scale(p,-body.mu/r**3),scale(flow,-drag)),entryLift(unit(p),flow,norm(relative),drag))
+    const drag=q*entryDragArea(height,norm(relative),q,massKg,energy)/massKg
+    const dv=plus(plus(scale(p,-body.mu/r**3),scale(flow,-drag)),entryLift(unit(p),flow,norm(relative),drag,energy))
     p=plus(plus(p,scale(v,dt)),scale(dv,.5*dt*dt))
     v=plus(v,scale(dv,dt))
     t+=dt
@@ -785,7 +800,7 @@ export function planLanding(session:Session,craft:Craft, latitude:number,longitu
 function testEntry(origin:Craft,body:Body,state:Point & {massKg:number},epoch:number,latitude:number,longitude:number,site:string,tower:boolean,maxLoad=Infinity,track?:LandingTrackPoint[]){
   const craft:Craft={...origin,...state,events:undefined,config:{...origin.config,mode:'Autopilot'}, status:'flight',
     phase:'Atmospheric entry',burn:undefined,fuel:state.massKg-vehicle.ship.dry,
-    goal:{type:'land',latitude,longitude,site,tower},landingStart:undefined,forward:unit(state.velocity),dockedTo:undefined}
+    goal:{type:'land',latitude,longitude,site,tower},landingStart:undefined,entryBlend:undefined,forward:unit(state.velocity),dockedTo:undefined}
   const trial:Session={clock:epoch,ships:[craft],chosen:craft.id,serial:craft.id,message:''}
   for(let i=0;i<10000;i++){
     if(craft.status==='landed'||craft.status==='caught')return craft.fuel>2500
@@ -952,12 +967,14 @@ function fly(session:Session,craft:Craft,dt:number) {
   craft.q=.5*density*dot(f.air,f.air)
   craft.peakQ=Math.max(craft.q,craft.peakQ)
   const recovering=craft.kind==='booster'
-  const oceanEntry=craft.goal?.type==='land'&&craft.goal.site==='Indian Ocean'
   craft.reef=vehicle.dragArea
   if(recovering){
     craft.reef=craft.recovery==='approach'&&craft.landingStart===undefined&&height<65000?260:55
-  }else if(craft.goal?.type==='land'&&body.atmosphere&&height<(oceanEntry?147000:110000)){
-    const area=entryDragArea(height,norm(f.air),craft.q,mass(craft),oceanEntry)
+  }else if(craft.goal?.type==='land'&&body.atmosphere&&height<entryModelCeiling){
+    const speed=norm(f.air)
+    // Retain the initial entry regime as the vehicle slows through the atmosphere.
+    if(!craft.burn&&f.vertical<0)craft.entryBlend??=hypersonicEntryWeight(speed,f.vertical)
+    const area=entryDragArea(height,speed,craft.q,mass(craft),craft.entryBlend??hypersonicEntryWeight(speed,f.vertical))
     const broadside=1-Math.abs(dot(craft.forward,unit(f.air)))
     craft.reef=craft.landingStart===undefined?area:vehicle.dragArea+(area-vehicle.dragArea)*broadside**2
   }
@@ -980,7 +997,7 @@ function fly(session:Session,craft:Craft,dt:number) {
     }
   }
   const insertion=craft.kind==='ship'&&craft.phase!=='Orbital insertion'&&craft.primary==='Earth'&&elapsedSinceRelease<700&&craft.status!=='orbit'&&!craft.goal
-  const separationClearance=insertion&&elapsedSinceRelease<.9||recovering&&elapsedSinceRelease<.62
+  const separationClearance=insertion&&elapsedSinceRelease<2||recovering&&elapsedSinceRelease<.62
   if(recovering) {
     order=approach(craft,body,session.clock-dt,25.997,-97.156,true)
   } else if(insertion) {
@@ -1059,13 +1076,15 @@ function fly(session:Session,craft:Craft,dt:number) {
   const poweredFlip=automatic&&craft.kind==='ship'&&order.phase==='Landing flip'
   const flipAlignment=dot(craft.forward,order.target)
   const flipPower=poweredFlip?Math.max(.16,Math.min(order.throttle,.20+.80*clamp(flipAlignment/.88,0,1))):0
-  if(automatic){
+  const holdShipAttitude=separationClearance&&!recovering
+  if(automatic&&!holdShipAttitude){
     const turningForBoostback=order.phase==='Separation flip'||order.phase==='Boostback alignment'
     const turningForCatch=height<1200&&(recovering||craft.landingStart!==undefined)
-    const rate=poweredFlip?(craft.fuel>0?37:0):turningForCatch||turningForBoostback?30:12
+    const stagingTurn=insertion?Math.min(12,2+Math.max(0,elapsedSinceRelease-2)*.75):12
+    const rate=poweredFlip?(craft.fuel>0?37:0):turningForCatch||turningForBoostback?30:stagingTurn
     craft.forward=turnTowards(craft.forward,order.target,rad(rate)*dt)
     craft.roll*=Math.exp(-dt)
-  } else {
+  } else if(!holdShipAttitude){
     const prograde=unit(tangent(craft.velocity,f.up))
     const east=unit(cross([0,0,1],f.up))
     const pitchAxis=norm(prograde)>.5?prograde:east

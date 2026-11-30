@@ -116,6 +116,41 @@ test('nominal mission hot stages, catches Super Heavy, and inserts Starship with
   assert.ok(maxRate(session)>8)
 })
 
+test('all Earth launch profiles hold Starship attitude and thrust through separation',()=>{
+  for(const destination of [undefined,'Pamplona','Cape Canaveral','Indian Ocean','Coordinates'] as const){
+    const initial={mode:'Autopilot',target:200,earthDestination:destination,
+      earthCoordinates:{latitude:51.51,longitude:-.12}} as const
+    const session=newSession(configureEarthRoute(initial)??initial)
+    const ship=selected(session)
+    start(ship)
+    skipCountdown(ship)
+    const mission=destination??'Orbit'
+    assert.ok(until(session,200,()=>ship.hotStage!==undefined),mission)
+    let lastSpeed=telemetry(ship).speed
+    let overlap=false
+    while(ship.kind==='stack'&&ship.hotStage!==undefined){
+      assert.ok(ship.engineCount>0,mission)
+      if(hotStageShipThrottle(ship)>0)overlap=true
+      advance(session,1/60)
+      const speed=telemetry(ship).speed
+      assert.ok(speed>=lastSpeed-.02,mission+' lost speed during hot staging')
+      lastSpeed=speed
+    }
+    assert.ok(overlap,mission)
+    assert.equal(ship.kind,'ship')
+    const axis=ship.forward
+    const releaseSpeed=telemetry(ship).speed
+    advance(session,1.95)
+    assert.ok(dot(axis,ship.forward)>1-1e-10,destination??'Orbit')
+    assert.equal(ship.engineCount,6)
+    advance(session,1.05)
+    const angle=Math.acos(Math.min(1,dot(axis,ship.forward)))
+    assert.ok(angle>0&&angle<rad(3),destination??'Orbit')
+    assert.equal(ship.engineCount,6)
+    assert.ok(telemetry(ship).speed>releaseSpeed,destination??'Orbit')
+  }
+})
+
 test('warp advances coasts every frame and preserves fixed ascent steps',()=>{
   const coastSession=loadScenario('maneuver')
   for(const rate of [8,30,400]){
@@ -192,6 +227,28 @@ test('successive launches refuel a real Starship and the original ship captures 
   assert.ok(until(session,session.clock+940000,()=>receiver.primary==='Moon'&&receiver.status==='orbit'&&!receiver.goal&&!receiver.burn),session.message)
   const orbit=elements(receiver.position,receiver.velocity,bodies.Moon)
   assert.ok(orbit.periapsis>90000&&orbit.apoapsis<900000)
+})
+
+test('Earth entry responds to the incoming flight path regardless of destination',()=>{
+  const arrive=(site:string,vertical:number)=>{
+    const session=loadScenario('entry')
+    const craft=selected(session)
+    const radius=bodies.Earth.radius+105000
+    Object.assign(craft,{
+      status:'flight',position:[radius,0,0],velocity:[vertical,7300+bodies.Earth.rotation*radius,0],
+      forward:[0,1,0],goal:{type:'land',latitude:0,longitude:25,site},
+    } satisfies Partial<Craft>)
+    advance(session,10)
+    assert.equal(craft.phase,'Atmospheric entry')
+    assert.equal(craft.engineCount,0)
+    return craft
+  }
+  const shallow=arrive('Pamplona',-120)
+  const ocean=arrive('Indian Ocean',-120)
+  assert.deepEqual(shallow.velocity,ocean.velocity)
+  assert.deepEqual(shallow.position,ocean.position)
+  const steep=arrive('Pamplona',-950)
+  assert.ok((shallow.entryBlend??0)>(steep.entryBlend??0))
 })
 
 for(const [scenario,body,site] of [['entry','Earth','Pamplona'],['starbase','Earth','Starbase'],['moonlanding','Moon','Apollo 11 site']] as const){

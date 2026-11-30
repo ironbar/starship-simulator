@@ -1103,11 +1103,16 @@ export function createScene(canvas: HTMLCanvasElement) {
       gaze.add(new T.Vector3(0,bodyHeight*.48,0).applyQuaternion(stack.quaternion))
       offset.set(44+bodyHeight*.38,8+bodyHeight*.13+smooth(35_000,140_000,physicalHeight)*33+(backdrop.lunarSurface?32:0),105+bodyHeight*.48)
       if(view==='Staging'){
-        offset.multiplyScalar(1.28)
-        if(companion){
-          const relative=toLocal(minus(companion.position,flight.position))
-          gaze.addScaledVector(relative,.42*(1-smooth(320,560,relative.length())))
-        }
+        // Keep the broadcast camera on the same scale when the two meshes
+        // replace the intact stack. Ease toward the upper stage as it clears.
+        const stackCenter=(vehicle.booster.height+vehicle.ship.height)*.48
+        const shipCenter=bodyHeight*.48
+        const cleared=smooth(0,9,stagedSeconds)
+        const center=flight.kind==='ship'
+          ? T.MathUtils.lerp(stackCenter-vehicle.booster.height,shipCenter,cleared)
+          : stackCenter
+        gaze.copy(stack.position).addScaledVector(longAxis,center)
+        offset.set(112,54,204)
       }
     }
     const spherical=new T.Spherical().setFromVector3(offset)

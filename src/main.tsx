@@ -604,6 +604,7 @@ function FlightDeck() {
             </div>
             <IconButton title="Trajectory overlay" selected={showTrajectory} onClick={()=>setShowTrajectory(value=>!value)}><Orbit size={16}/></IconButton>
             {recording.current.available&&!reviewing&&<IconButton title="Replay flight" onClick={()=>seekReplay(recording.current.end)}><Rewind size={16}/></IconButton>}
+            {!ready&&!reviewing&&<IconButton title={paused?'Play flight':'Pause flight'} onClick={togglePause}>{paused?<Play size={16}/>:<Pause size={16}/>}</IconButton>}
             {!ready&&!reviewing&&<label className="warp-select"><SkipForward size={13}/><select aria-label="Time acceleration" value={rate} onChange={e=>changeRate(+e.target.value)}>{rates.map(n=><option value={n} key={n}>{format(n)}×</option>)}</select></label>}
             <div className="zoom-commands">
               <IconButton title="Zoom out" onClick={()=>renderer.current?.zoom(145)}><Minus size={16}/></IconButton>
@@ -614,7 +615,6 @@ function FlightDeck() {
           </div>
         </div>}
         {!visibleHud && <button className="restore-hud" onClick={cycleHud}><EyeOff size={16}/> Show HUD</button>}
-        {hud==='cinematic' && !ready && !counting && !reviewing && <div className="cinema-play"><IconButton title={paused?'Resume':'Pause'} onClick={togglePause}>{paused?<Play size={17}/>:<Pause size={17}/>}</IconButton></div>}
         {message&&visibleHud&&!reviewing&&<div role="status" className="mission-message"><span>{message}</span><button aria-label="Dismiss mission message" onClick={()=>{sim.message='';setMessage('')}}><X size={14}/></button></div>}
       </section>
 

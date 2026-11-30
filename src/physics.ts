@@ -142,8 +142,8 @@ export function stepFlight(flight: State, dt = stepSeconds) {
 
   const oceanAutopilot=flight.config.earthDestination==='Indian Ocean'&&flight.config.mode==='Autopilot'
   const pitchProgress=clamp((flight.flightTime-60)/65,0,1)
-  const extraTilt=oceanAutopilot?34*pitchProgress*pitchProgress*(3-2*pitchProgress):0
-  const tilt=rad(clamp((altitude-320)/1700+extraTilt,0,oceanAutopilot?78:66))
+  const extraTilt=flight.config.mode==='Autopilot'?34*pitchProgress*pitchProgress*(3-2*pitchProgress):0
+  const tilt=rad(clamp((altitude-320)/1700+extraTilt,0,flight.config.mode==='Autopilot'?78:66))
   const eastHeading = flight.config.inclination === undefined ? 1 : clamp(Math.cos(rad(flight.config.inclination)) / Math.cos(starbase.latitude), -.99999, 1)
   const bearing=plus(scale(localEast,eastHeading),scale(localNorth,(flight.config.southbound?-1:1)*Math.sqrt(Math.max(0,1-eastHeading**2))))
   flight.guidance = plus(scale(localUp, Math.cos(tilt)), scale(bearing, Math.sin(tilt)))
@@ -175,7 +175,7 @@ export function stepFlight(flight: State, dt = stepSeconds) {
 
   let boosterEngines=flight.hotStage?3:vehicle.booster.engines
   let requestedThrust=boosterEngines*vehicle.booster.engineThrust*nominal*ramp
-  if(oceanAutopilot&&(flight.hotStage!==undefined||flight.flightTime>55)){
+  if(flight.config.mode==='Autopilot'&&(flight.hotStage!==undefined||oceanAutopilot&&flight.flightTime>55)){
     const along=unit(airRelative)
     const projection=Math.max(.2,dot(flight.forward,along))
     const loss=-dot(gravity(flight.position),along)

@@ -36,7 +36,8 @@ test('a static subpath build flies, pauses and resets a mission', async ({ page 
   await expect(marker).not.toHaveAttribute('style', initialMarker!)
   await expect(page.locator('.fuel b')).not.toHaveText('100.0%')
 
-  await page.getByRole('button', { name: 'Pause', exact: true }).click()
+  await page.getByRole('button', { name: 'Pause flight', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Play flight', exact: true })).toBeVisible()
   await expect(page.getByText('PAUSED', { exact: true })).toBeVisible()
   const liveTime=await page.locator('.timer').textContent()
   await page.getByRole('button',{name:'Replay flight',exact:true}).click()

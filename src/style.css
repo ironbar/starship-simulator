@@ -126,7 +126,6 @@ button svg { flex-shrink: 0; }
 .inflight-mode { margin-bottom: 8px; }
 .render-error { position: absolute; right: 18px; top: 60px; width: min(245px, 70%); padding: 12px; font-size: 13px; background: #201920; border: 1px solid #f6a07a45; border-radius: 5px; }
 .restore-hud { position: absolute; bottom: 15px; right: 15px; padding: 8px; }
-.cinema-play { position: absolute; right: 18px; top: 56px; }
 
 .telemetry { flex: 1; min-height: 200px; background: #11141c; border: 1px solid #ffffff20; border-radius: 9px; overflow: hidden; padding: 0 19px; }
 .telemetry-top {
