@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {telemetry} from './physics'
+import {standardGravity,telemetry} from './physics'
 import {bodyFor,type Session} from './session'
 
 type Point={time:number;altitude:number;speed:number;acceleration:number}
@@ -43,14 +43,15 @@ export function FlightProfile({history,time}:{history:ProfileHistory;time:number
     {entries.length===0?<p>Start a flight to record altitude, speed and acceleration.</p>:<>
     <div className="profile-legend">{entries.map(([key,s])=><button key={key} aria-pressed={!hidden.includes(key)} onClick={()=>setHidden(hidden.includes(key)?hidden.filter(k=>k!==key):[...hidden,key])} style={{color:colors[(s.mission-1)%colors.length]}}>{s.booster?'┄':'━'} Flight {s.mission} · {s.label}</button>)}</div>
     {(['altitude','speed','acceleration'] as const).map((metric,index)=>{
+      const displayValue=(point:Point)=>metric==='acceleration'?point.acceleration/standardGravity:point[metric]
       const series=active.map(([key,s])=>({key,s,points:s.points.filter(p=>p.time<=time)}))
-      const max=Math.max(1,...series.map(({points})=>points.reduce((v,p)=>Math.max(v,p[metric]),0)))
-      const min=Math.min(0,...series.map(({points})=>points.reduce((v,p)=>Math.min(v,p[metric]),0)))
+      const max=Math.max(1,...series.map(({points})=>points.reduce((v,p)=>Math.max(v,displayValue(p)),0)))
+      const min=Math.min(0,...series.map(({points})=>points.reduce((v,p)=>Math.min(v,displayValue(p)),0)))
       const round=(n:number)=>Number(n.toPrecision(3)).toLocaleString()
-      return <figure key={metric}><figcaption>{['Altitude (km)','Surface-relative speed (km/h)','Acceleration · change in speed (m/s²)'][index]}</figcaption>
+      return <figure key={metric}><figcaption>{['Altitude (km)','Surface-relative speed (km/h)','Acceleration · change in speed (g)'][index]}</figcaption>
       <svg viewBox="0 0 680 108" role="img" aria-label={metric+' by elapsed session time'}>
       {[0,.5,1].map(f=><g key={f}><text x="48" y={83-74*f} textAnchor="end">{round(min+f*(max-min))}</text><path d={`M55 ${80-74*f}h608`} stroke="#354155"/></g>)}
-      {series.map(({key,s,points})=><polyline key={key} points={points.map(p=>(55+608*(p.time-first)/duration)+','+(80-74*(p[metric]-min)/(max-min))).join(' ')} fill="none" stroke={colors[(s.mission-1)%colors.length]} strokeDasharray={s.booster?'6 3':s.label==='Joined stages'?'2 2':undefined} strokeWidth="2"/>)}
+      {series.map(({key,s,points})=><polyline key={key} points={points.map(p=>(55+608*(p.time-first)/duration)+','+(80-74*(displayValue(p)-min)/(max-min))).join(' ')} fill="none" stroke={colors[(s.mission-1)%colors.length]} strokeDasharray={s.booster?'6 3':s.label==='Joined stages'?'2 2':undefined} strokeWidth="2"/>)}
       <text x="55" y="102">0</text><text x="359" y="102" textAnchor="middle">Elapsed session time (min)</text><text x="663" y="102" textAnchor="end">{round(duration/60)}</text></svg></figure>
     })}</>}</section>
 }
