@@ -34,7 +34,6 @@ export const stepSeconds = 1 / 60
 export const launchMount = 16
 const launchRadius = earth.radius + launchMount
 const spin: Vector = [0, 0, earth.rotation]
-const maxThrust = vehicle.booster.engines * vehicle.booster.engineThrust
 const stackDryMass = vehicle.booster.dry + vehicle.ship.dry + vehicle.ship.propellant
 export const standardGravity = 9.80665
 const attitudeRate = rad(12)
@@ -165,19 +164,29 @@ export function stepFlight(flight: State, dt = stepSeconds) {
   const requested = flight.hotStage ? .7 : flight.config.mode === 'Autopilot' ? flight.recommended : throttle
   const nominal = requested > 0 && flight.fuel > 0 ? clamp(requested, vehicle.minThrottle, 1) : 0
   const ramp = clamp(flight.ignitionTime / 2.4, 0, 1)
-  const boosterLimit=flight.hotStage?maxThrust*3/33:maxThrust
-  const actual = Math.min(nominal * ramp, flight.fuel * vehicle.booster.isp * standardGravity / (boosterLimit * dt))
-  const thrust = boosterLimit * actual
   const upperFuel = flight.shipFuel ?? vehicle.ship.propellant
   const upperExhaustSpeed = vehicle.ship.isp * standardGravity
   const upperThrust = Math.min(vehicle.ship.engineThrust * vehicle.ship.engines * hotStageShipThrottle(flight),
     upperFuel * upperExhaustSpeed / dt)
-  const mass = flight.fuel + stackDryMass - (vehicle.ship.propellant-(flight.shipFuel??vehicle.ship.propellant))
+  const mass = flight.fuel + stackDryMass - (vehicle.ship.propellant-upperFuel)
+
+  let boosterEngines=flight.hotStage?3:vehicle.booster.engines
+  let requestedThrust=boosterEngines*vehicle.booster.engineThrust*nominal*ramp
+  if(flight.hotStage!==undefined&&flight.config.earthDestination==='Indian Ocean'&&flight.config.mode==='Autopilot'){
+    // Blend out the intermediate engine ring as Starship builds thrust.
+    // Account for gravity and drag projected along the direction of travel.
+    const along=unit(airRelative)
+    const projection=Math.max(.2,dot(flight.forward,along))
+    const need=mass*(.35-dot(gravity(flight.position),along))+flight.q*vehicle.dragArea
+    requestedThrust=clamp(need/projection-upperThrust,requestedThrust,13*vehicle.booster.engineThrust)
+    boosterEngines=requestedThrust>3*vehicle.booster.engineThrust?13:3
+  }
+  const thrust = Math.min(requestedThrust,flight.fuel * vehicle.booster.isp * standardGravity / dt)
   flight.shipFuel = Math.max(0, upperFuel - upperThrust * dt / upperExhaustSpeed)
-  flight.throttle = actual
+  flight.throttle = thrust/(boosterEngines*vehicle.booster.engineThrust)
   flight.flow = thrust / (vehicle.booster.isp * standardGravity)
-  flight.engineCount = actual > 0 ? flight.hotStage ? 3 : vehicle.booster.engines : 0
-  flight.activeEngines=flight.hotStage&&actual>0?[30,31,32]:undefined
+  flight.engineCount = thrust > 0 ? boosterEngines : 0
+  flight.activeEngines=flight.hotStage&&thrust>0?Array.from({length:boosterEngines},(_,i)=>vehicle.booster.engines-boosterEngines+i):undefined
   flight.fuel = Math.max(0, flight.fuel - flight.flow * dt)
 
   const drag = scale(unit(airRelative), -flight.q * vehicle.dragArea)

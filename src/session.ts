@@ -274,23 +274,30 @@ function approach(craft:Craft, body:Body, t:number, latitude:number, longitude:n
   }
 }
 
-function entryDragArea(height:number,speed:number,q:number,massKg:number){
+function entryDragArea(height:number,speed:number,q:number,massKg:number,ocean=false){
   const ramp=(from:number,to:number)=>{
     const fraction=clamp((height-from)/(to-from),0,1)
     return fraction*fraction*(3-2*fraction)
   }
-  const broadside=64+266*(1-ramp(78000,110000))+670*(1-ramp(12000,30000))
+  const broadside=ocean
+    ?64+800*(1-ramp(83000,129000))+136*(1-ramp(12000,30000))
+    :64+266*(1-ramp(78000,110000))+670*(1-ramp(12000,30000))
   // Approximate attitude trim at high dynamic pressure. The low-speed
   // broadside model still governs the belly flop and terminal descent.
-  const trim=clamp((speed-650)/1100,0,1)
+  const fraction=ocean?clamp((speed-120)/130,0,1):clamp((speed-650)/1100,0,1)
+  const trim=ocean?fraction*fraction*(3-2*fraction):fraction
   const loadArea=6*standardGravity*massKg/Math.max(1,q)
-  const trimmed=Math.min(broadside,loadArea)
+  const transonic=clamp((1500-speed)/1050,0,1)
+  const loadLimit=(1.93+.52*transonic*transonic*(3-2*transonic))*standardGravity
+  const areaLimit=loadLimit*massKg/Math.max(1,q)
+  const trimmed=ocean?broadside/(1+(broadside/areaLimit)**3)**(1/3):Math.min(broadside,loadArea)
   return broadside+(trimmed-broadside)*trim
 }
 
-function entryLift(up:Vector,flow:Vector,speed:number,drag:number){
+function entryLift(up:Vector,flow:Vector,speed:number,drag:number,ocean=false){
   const authority=clamp((speed-950)/2100,0,1)
-  return scale(unit(tangent(up,flow)),drag*.28*authority)
+  const liftToDrag=ocean ? .25+.14*clamp((6800-speed)/1500,0,1) : .28
+  return scale(unit(tangent(up,flow)),drag*liftToDrag*authority)
 }
 
 function atmosphericApproach(craft:Craft,body:Body,time:number,goal:Extract<Goal,{type:'land'}>,frame:ReturnType<typeof local>){
@@ -331,9 +338,13 @@ function atmosphericApproach(craft:Craft,body:Body,time:number,goal:Extract<Goal
   const targetVelocity=scale(unit(error),Math.min(240,norm(error)/Math.max(4,lead*.68)))
   const correction=scale(minus(targetVelocity,frame.horizontal),1/Math.max(2,lead*.18))
   const aero=craft.q*(craft.reef??330)/mass(craft)
-  const lift=height<26000&&speed<1150
-    ? scale(unit(tangent(correction,direction)),Math.min(norm(correction),aero*.47))
-    : entryLift(frame.up,direction,speed,aero)
+  const ocean=goal.site==='Indian Ocean'
+  const liftingEntry=entryLift(frame.up,direction,speed,aero,ocean)
+  const steeringLift=scale(unit(tangent(correction,direction)),Math.min(norm(correction),aero*.47))
+  const steeringBlend=ocean
+    ? clamp((1050-speed)/650,0,1)*clamp((43000-height)/17000,0,1)
+    : height<26000&&speed<1150?1:0
+  const lift=plus(scale(liftingEntry,1-steeringBlend),scale(steeringLift,steeringBlend))
   const belly=unit(tangent(frame.up,direction))
   const horizontal=unit(tangent(belly,frame.up))
   const bodyAxis=norm(horizontal)>.5?horizontal:unit(tangent(unit(error),frame.up))
@@ -343,7 +354,7 @@ function atmosphericApproach(craft:Craft,body:Body,time:number,goal:Extract<Goal
 
 function upperAscent(craft:Craft,body:Body) {
   const f=local(craft,body)
-  const planned=craft.config.earthDestination==='Indian Ocean'?145000:clamp(craft.config.target,160,325)*1000
+  const planned=craft.config.earthDestination==='Indian Ocean'?139000:clamp(craft.config.target,160,325)*1000
   const orbitalV=Math.sqrt(body.mu/f.r)
   const tangential=tangent(craft.velocity,f.up)
   const horizontal=norm(tangential)
@@ -351,7 +362,14 @@ function upperAscent(craft:Craft,body:Body) {
   const requestedVertical=clamp(error*.008,-360,700)
   const gravityLoss=f.g-horizontal**2/f.r
   const tilt=clamp((gravityLoss+(requestedVertical-f.vertical)*.026)/(vehicle.ship.engines*vehicle.ship.engineThrust/mass(craft)),-.83,.85)
-  const target=plus(scale(parallel(craft),Math.sqrt(1-tilt*tilt)),scale(f.up,tilt))
+  let target=plus(scale(parallel(craft),Math.sqrt(1-tilt*tilt)),scale(f.up,tilt))
+  if(craft.config.earthDestination==='Indian Ocean'&&craft.config.mode==='Autopilot'){
+    // Keep enough thrust projected along the velocity while pitching over.
+    const along=unit(f.air)
+    const thrust=vehicle.ship.engines*vehicle.ship.engineThrust
+    const required=(mass(craft)*(f.g*dot(f.up,along)+.35)+craft.q*vehicle.dragArea)/thrust
+    target=turnTowards(along,target,Math.acos(clamp(required,0,1)))
+  }
   const o=elements(craft.position,craft.velocity,body)
   const inserted=o.periapsis>Math.max(145000,planned-28000)&&o.apoapsis<planned+85000&&horizontal>=orbitalV-32
   const throttle=inserted?0:clamp((orbitalV-horizontal)/165,.025,1)
@@ -606,7 +624,7 @@ function planIndianOceanFlight(ship:Craft,epoch:number){
   // The preset's reference impulse was fitted to a continuous burn and a
   // low coast arc. Rotate it with Earth so repeat launches use the same track.
   const referenceEpoch=360.21666666657
-  const referenceImpulse:Vector=[3962.242296086916,-843.5363494804134,-485.514616748264]
+  const referenceImpulse:Vector=[3988.0310730087754,-930,-443.4784212403233]
   const rotation=body.rotation*(epoch-referenceEpoch)
   const cos=Math.cos(rotation),sin=Math.sin(rotation)
   const [x,y,z]=referenceImpulse
@@ -925,7 +943,15 @@ function fly(session:Session,craft:Craft,dt:number) {
   craft.q=.5*density*dot(f.air,f.air)
   craft.peakQ=Math.max(craft.q,craft.peakQ)
   const recovering=craft.kind==='booster'
-  craft.reef=recovering?(craft.recovery==='approach'&&craft.landingStart===undefined&&height<65000?260:55):craft.goal?.type==='land' && height<110000 && body.atmosphere ? (craft.landingStart===undefined?entryDragArea(height,norm(f.air),craft.q,mass(craft)):64+(entryDragArea(height,norm(f.air),craft.q,mass(craft))-64)*(1-Math.abs(dot(craft.forward,unit(f.air))))**2):64
+  const oceanEntry=craft.goal?.type==='land'&&craft.goal.site==='Indian Ocean'
+  craft.reef=vehicle.dragArea
+  if(recovering){
+    craft.reef=craft.recovery==='approach'&&craft.landingStart===undefined&&height<65000?260:55
+  }else if(craft.goal?.type==='land'&&body.atmosphere&&height<(oceanEntry?129000:110000)){
+    const area=entryDragArea(height,norm(f.air),craft.q,mass(craft),oceanEntry)
+    const broadside=1-Math.abs(dot(craft.forward,unit(f.air)))
+    craft.reef=craft.landingStart===undefined?area:vehicle.dragArea+(area-vehicle.dragArea)*broadside**2
+  }
   let order:{target:Vector;throttle:number;engines:number;phase:string;lift?:Vector}={target:craft.forward,throttle:0,engines:configFor(craft).engines,phase:craft.phase}
   const elapsedSinceRelease=craft.stagedAt===undefined?Infinity:session.clock-craft.stagedAt
   const destination=craft.config.earthDestination

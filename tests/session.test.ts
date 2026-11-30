@@ -248,7 +248,9 @@ for(const skip of [false,true]){
     const ship=selected(session)
     start(ship)
     if(skip)skipCountdown(ship)
-    let apogee=0, coastStarted=false, cutoffTime=0, carry=0
+    let apogee=0, coastStarted=false, cutoffTime=0, carry=0, fastestAscent=0
+    let speedSample:[number,number]|undefined
+    let peakDeceleration=0
     const observe=()=>{
       assert.notEqual(ship.status,'orbit',session.message)
       assert.notEqual(ship.status,'impact')
@@ -257,7 +259,21 @@ for(const skip of [false,true]){
         coastStarted=true
         cutoffTime=ship.flightTime
       }
-      if(ship.kind==='ship'&&!coastStarted)assert.ok(ship.engineCount>0,ship.phase)
+      const speed=telemetry(ship).speed
+      if(!coastStarted){
+        fastestAscent=Math.max(fastestAscent,speed)
+        assert.ok(speed>=fastestAscent-.1,'Powered speed fell during '+ship.phase)
+        if(ship.kind==='ship')assert.ok(ship.engineCount>0,ship.phase)
+      }
+      if(coastStarted){
+        if(speedSample&&ship.flightTime-speedSample[0]>=10){
+          const [time,previousSpeed]=speedSample
+          if(speed>1000&&previousSpeed<7250)
+            peakDeceleration=Math.max(peakDeceleration,(previousSpeed-speed)/(ship.flightTime-time))
+          speedSample=[ship.flightTime,speed]
+        }
+        speedSample??=[ship.flightTime,speed]
+      }
     }
     while(session.clock<4300&&ship.status!=='landed'){
       if(skip)carry=advanceFrame(session,.15+carry,90,observe)
@@ -265,7 +281,8 @@ for(const skip of [false,true]){
     }
     assert.ok(coastStarted)
     assert.ok(cutoffTime>430&&cutoffTime<485)
-    assert.ok(apogee>200000&&apogee<255000,'Apogee was '+apogee)
+    assert.ok(apogee>205000&&apogee<225000,'Apogee was '+apogee)
+    assert.ok(peakDeceleration>10&&peakDeceleration<20,'Peak entry deceleration was '+peakDeceleration)
     assert.ok(ship.landingTrack && ship.landingTrack.some(point=>point.altitude>200000))
     assert.equal(ship.phase,'Indian Ocean splashdown',session.message)
     assert.deepEqual([ship.latitude,ship.longitude],landingSites['Indian Ocean'])
