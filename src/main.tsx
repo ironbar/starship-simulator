@@ -215,6 +215,7 @@ function FlightDeck() {
     craft.name='Flight '+craft.id+' · '+(earthRouteTarget(craft.config)?.site??(role==='tanker'?'Tanker stack':'Stack'))
     recording.current.capture(sim,true)
     start(craft)
+    if(craft.config.mode==='Autopilot')setHud('cinematic')
     if(window.matchMedia('(max-width: 690px), (max-width: 1024px) and (orientation: portrait), (max-width: 950px) and (max-height: 500px)').matches)
       canvas.current?.scrollIntoView({block:'nearest'})
     recording.current.capture(sim,true)
@@ -228,6 +229,7 @@ function FlightDeck() {
     changeRate(1)
     changeThrottle(1)
     setCamera('Broadcast')
+    setHud('full')
     update()
   }
   function fastCountdown() { skipCountdown(selected(sim)); update() }
@@ -457,6 +459,8 @@ function FlightDeck() {
   const shipEngines=ignitionThrottle>0?hotStageShipEngines:upper?.activeEngines??[]
   const currentOrbit=elements(snap.position,snap.velocity,bodyFor(snap))
   const hasOrbit=snap.kind==='ship'&&snap.status==='orbit'
+  const directFlight=snap.kind==='ship'&&snap.goal?.type==='land'&&Boolean(snap.config.earthDestination)
+  const showEarthLocator=hasOrbit||['Suborbital coast','Atmospheric entry','Belly flop','Landing flip','Final descent'].includes(snap.phase)
   const missionTitle=snap.kind==='stack'?'Launch Control':snap.kind==='booster'?'Booster Recovery':snap.primary+' Flight'
   const locationName=snap.kind==='stack'||snap.kind==='booster'?'STARBASE, TEXAS':snap.primary.toUpperCase()+' FLIGHT OPERATIONS'
   const earthDestination=snap.config.earthDestination
@@ -524,7 +528,7 @@ function FlightDeck() {
           <button aria-expanded={showFleet} onClick={()=>setShowFleet(v=>!v)}><Layers3 size={15}/>{snap.name}<span className="chevron"/></button>
           {showFleet&&<div className="fleet-list">{presented.ships.slice().reverse().map(v=><button key={v.id} className={v.id===snap.id?'current':''} onClick={()=>{switchCraft(v.id);setShowFleet(false)}}>{v.name}<small>{v.phase} · {v.primary}</small></button>)}{!reviewing&&<button onClick={()=>{newLaunch();setShowFleet(false)}}><Plus size={14}/> New launch</button>}</div>}
         </div>}
-        {panel && view==='flight' && !reviewing && <div className={'mission '+(snap.kind!=='stack'?'small-mission':'')}>
+        {(panel||counting) && view==='flight' && !reviewing && <div className={'mission '+(snap.kind!=='stack'?'small-mission':'')}>
           <div className="location"><Diamond /> {locationName}</div>
           <h1>{missionTitle}</h1>
           <p className="coordinates">{snap.kind==='stack'?<>PAD A <span></span> 25.997° N, 97.156° W</>:<>{snap.name} <span></span> {snap.phase}</>}</p>
@@ -589,7 +593,7 @@ function FlightDeck() {
           </div>
         </div>}
         {view==='flight'&&camera==='Broadcast'&&snap.kind==='ship'&&booster&&broadcastCraft.id===snap.id&&booster.status==='flight'&&<RecoveryFeed booster={booster}/>}
-        {view==='flight'&&visibleHud&&camera==='Broadcast'&&hasOrbit&&snap.primary==='Earth'&&broadcastCraft.id===snap.id&&<CoastLocator {...terrainPosition}/>}
+        {view==='flight'&&visibleHud&&camera==='Broadcast'&&showEarthLocator&&snap.primary==='Earth'&&broadcastCraft.id===snap.id&&<CoastLocator {...terrainPosition}/>}
         {visibleHud && view==='flight'&&camera==='Tower'&&!towerInRange&&<div className="tower-offline">Tower camera outside local scene</div>}
         {visibleHud && view==='flight' && <div className="scene-bottom">
           <div className="source"><Radio size={15}/><span>{camera.toUpperCase()}<i/>{(broadcastCraft.id!==snap.id?(broadcastCraft.name+' · '+broadcastCraft.phase+(broadcastCraft.status==='caught'&&broadcastCraft.engineCount===0?' · ENGINES OFF':'')):cameraHelp[camera]).toUpperCase()}{landscape&&metrics.altitude>550&&<em>NASA EARTHDATA · MAPZEN TERRAIN</em>}</span></div>
@@ -610,7 +614,7 @@ function FlightDeck() {
           </div>
         </div>}
         {!visibleHud && <button className="restore-hud" onClick={cycleHud}><EyeOff size={16}/> Show HUD</button>}
-        {hud==='cinematic' && !ready && !reviewing && <div className="cinema-play"><IconButton title={paused?'Resume':'Pause'} onClick={togglePause}>{paused?<Play size={17}/>:<Pause size={17}/>}</IconButton></div>}
+        {hud==='cinematic' && !ready && !counting && !reviewing && <div className="cinema-play"><IconButton title={paused?'Resume':'Pause'} onClick={togglePause}>{paused?<Play size={17}/>:<Pause size={17}/>}</IconButton></div>}
         {message&&visibleHud&&!reviewing&&<div role="status" className="mission-message"><span>{message}</span><button aria-label="Dismiss mission message" onClick={()=>{sim.message='';setMessage('')}}><X size={14}/></button></div>}
       </section>
 
@@ -632,7 +636,7 @@ function FlightDeck() {
         })}</div>
       </section>}
       {view==='map'&&!reviewing&&<div className="map-console">
-        <div className="map-strip"><span>{snap.name} · {snap.phase}</span><span>AP {Number.isFinite(currentOrbit.apoapsis)?format(currentOrbit.apoapsis/1000):'∞'} km · PE {format(currentOrbit.periapsis/1000)} km · INC {format(currentOrbit.inclination,1)}°</span><div>{recording.current.available&&<IconButton title="Replay flight" onClick={()=>seekReplay(recording.current.end)}><Rewind size={16}/></IconButton>}<button onClick={togglePause}>{paused?<Play size={14}/>:<Pause size={14}/>} {paused?'Resume':'Pause'}</button><label className="warp-select"><SkipForward size={13}/><select aria-label="Time acceleration" value={rate} onChange={e=>changeRate(+e.target.value)}>{rates.map(n=><option value={n} key={n}>{format(n)}×</option>)}</select></label><button onClick={newLaunch}><Plus size={14}/> New launch</button></div></div>
+        <div className="map-strip"><span>{snap.name} · {snap.phase}</span><span>{directFlight?'SUBORBITAL FLIGHT':<>AP {Number.isFinite(currentOrbit.apoapsis)?format(currentOrbit.apoapsis/1000):'∞'} km · PE {format(currentOrbit.periapsis/1000)} km · INC {format(currentOrbit.inclination,1)}°</>}</span><div>{recording.current.available&&<IconButton title="Replay flight" onClick={()=>seekReplay(recording.current.end)}><Rewind size={16}/></IconButton>}<button onClick={togglePause}>{paused?<Play size={14}/>:<Pause size={14}/>} {paused?'Resume':'Pause'}</button><label className="warp-select"><SkipForward size={13}/><select aria-label="Time acceleration" value={rate} onChange={e=>changeRate(+e.target.value)}>{rates.map(n=><option value={n} key={n}>{format(n)}×</option>)}</select></label><button onClick={newLaunch}><Plus size={14}/> New launch</button></div></div>
         {snap.kind==='ship'&&<Operations session={sim} craft={selected(sim)} ground={ground} notify={notify} showTrajectory={showTrajectory} toggleTrajectory={()=>setShowTrajectory(value=>!value)}/>}
       </div>}
 

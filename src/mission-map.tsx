@@ -4,7 +4,7 @@ import { clamp, cross, dot, minus, norm, plus, scale, unit, type Vector } from '
 import { bodies, coast, elements, ephemeris, orbitPoints } from './orbit'
 import { paintEarth } from './globe'
 import { bodyImage, sceneImage, scenePixels } from './earth-image'
-import { bodyFor, type Craft, type Session } from './session'
+import { bodyFor, pointOnBody, type Craft, type Session } from './session'
 
 const solarBodies = Object.values(bodies).filter(b=>b.parent==='Sun')
 const colors = { ship:'#81dce2', booster:'#f6a07a', stack:'#f3c68c' }
@@ -204,8 +204,12 @@ export function MissionMap({ session, craft, showTrajectory, toggleTrajectory, o
         function above(points:Vector[]){
           return points.map(p=>norm(p)<body.radius?scale(unit(p),body.radius):p)
         }
+        const directFlight=vessel.kind==='ship'&&vessel.config.earthDestination==='Indian Ocean'&&vessel.status!=='orbit'
         if(showTrajectory&&(vessel.kind==='ship'||vessel.status==='flight')) {
-          const trace=orbitPoints(vessel.position,vessel.velocity,body)
+          const trace=directFlight
+            ? [vessel.position,...(vessel.landingTrack??[]).filter(point=>point.at>session.clock)
+              .map(point=>pointOnBody(body,point.latitude,point.longitude,point.at,point.altitude))]
+            : orbitPoints(vessel.position,vessel.velocity,body)
           path(above(trace),color+(vessel.id===craft.id?'75':'29'),[],true)
           path(above(trace),color+(vessel.id===craft.id?'e0':'77'),[],false)
         }
@@ -214,7 +218,7 @@ export function MissionMap({ session, craft, showTrajectory, toggleTrajectory, o
           ctx.beginPath();ctx.arc(x,y,4.5,0,Math.PI*2);ctx.fillStyle=color;ctx.fill()
           label(x,y,vessel.name,color);marker.current.push({x,y,id:vessel.id})
         }
-        if(showTrajectory&&vessel.burn&&vessel.id===craft.id){
+        if(showTrajectory&&!directFlight&&vessel.burn&&vessel.id===craft.id){
           const state=coast(vessel.position,vessel.velocity,body,Math.max(0,vessel.burn.at-session.clock))
           path(above(orbitPoints(state.position,plus(state.velocity,vessel.burn.remaining),body)),'#f6a07ad0',[3,5])
           const [x,y]=project(state.position)

@@ -308,9 +308,13 @@ function atmosphericApproach(craft:Craft,body:Body,time:number,goal:Extract<Goal
     const hSpeed=Math.min(55,norm(error)*(near?.65:.25))
     const lateral=scale(minus(scale(unit(error),hSpeed),frame.horizontal),near?1.16:.65)
     const stable=norm(error)<1.25 && norm(frame.horizontal)<1.2
-    const descentRoom=Math.max(0,remainingHeight-(goal.tower&&near&&!stable?4:0))
+    const waterApproach=goal.site==='Indian Ocean'&&norm(error)<2000
+    const holdingHeight=!stable&&near?(goal.tower?4:waterApproach?30:0):0
+    const descentRoom=Math.max(0,remainingHeight-holdingHeight)
     const stopping=Math.sqrt(2*Math.min(27,netDeceleration*.53)*descentRoom)
-    const desiredV=-Math.max(goal.tower?1.3:1.8,Math.min(stopping,descentRoom*.68))
+    const desiredV=waterApproach&&holdingHeight>0&&descentRoom===0
+      ? clamp((holdingHeight-remainingHeight)*.4,0,4)
+      : -Math.max(goal.tower?1.3:1.8,Math.min(stopping,descentRoom*.68))
     const following=stopping<descentRoom*.68?Math.min(27,netDeceleration*.53):Math.abs(desiredV)*.68
     const vertical=frame.g+following+(desiredV-frame.vertical)*2.15
     const acceleration=plus(lateral,scale(frame.up,Math.max(2,vertical)))
@@ -339,7 +343,7 @@ function atmosphericApproach(craft:Craft,body:Body,time:number,goal:Extract<Goal
 
 function upperAscent(craft:Craft,body:Body) {
   const f=local(craft,body)
-  const planned=clamp(craft.config.target,160,325)*1000
+  const planned=craft.config.earthDestination==='Indian Ocean'?145000:clamp(craft.config.target,160,325)*1000
   const orbitalV=Math.sqrt(body.mu/f.r)
   const tangential=tangent(craft.velocity,f.up)
   const horizontal=norm(tangential)
@@ -592,21 +596,77 @@ function planDirectLanding(session:Session,ship:Craft,{site,latitude,longitude}:
   return false
 }
 
+const oceanHandoff=220
+const oceanApogeeLimit=255000
+
+function planIndianOceanFlight(ship:Craft,epoch:number){
+  const [latitude,longitude]=landingSites['Indian Ocean']
+  const goal={type:'land',latitude,longitude,site:'Indian Ocean'} as const
+  const body=bodies.Earth
+  // The preset's reference impulse was fitted to a continuous burn and a
+  // low coast arc. Rotate it with Earth so repeat launches use the same track.
+  const referenceEpoch=360.21666666657
+  const referenceImpulse:Vector=[3962.242296086916,-843.5363494804134,-485.514616748264]
+  const rotation=body.rotation*(epoch-referenceEpoch)
+  const cos=Math.cos(rotation),sin=Math.sin(rotation)
+  const [x,y,z]=referenceImpulse
+  let impulse:Vector=[x*cos-y*sin,x*sin+y*cos,z]
+  const simulate=(vector:Vector)=>{
+    const trial:Craft={...ship,events:undefined,landingTrack:undefined,goal}
+    const track=setBurn(trial,epoch,vector,'Point-to-point burn')?verifyDirectFlight(trial,epoch):undefined
+    const point=coordinates(trial.position,body.rotation,trial.elapsed)
+    return {track,miss:trial.status==='impact'?[point.latitude-latitude,((point.longitude-longitude+540)%360)-180]:undefined}
+  }
+  let result=simulate(impulse)
+  const along=unit(impulse), across=unit(cross(ship.position,ship.velocity))
+  for(let correction=0;correction<5&&!result.track&&result.miss;correction++){
+    // Fit small along-track and cross-track corrections using the full
+    // powered ascent, entry and landing simulation.
+    const probe=Math.hypot(...result.miss)<.05?.02:.2
+    const alongTrial=plus(impulse,scale(along,probe))
+    const acrossTrial=plus(impulse,scale(across,probe))
+    const alongResult=simulate(alongTrial)
+    if(alongResult.track){impulse=alongTrial;result=alongResult;break}
+    const acrossResult=simulate(acrossTrial)
+    if(acrossResult.track){impulse=acrossTrial;result=acrossResult;break}
+    const a=alongResult.miss,b=acrossResult.miss
+    if(!a||!b)break
+    const [latError,lonError]=result.miss
+    const ax=a[0]-latError,ay=a[1]-lonError,bx=b[0]-latError,by=b[1]-lonError
+    const determinant=ax*by-ay*bx
+    if(Math.abs(determinant)<1e-8)break
+    const alongCorrection=clamp(probe*(lonError*bx-latError*by)/determinant,-20,20)
+    const acrossCorrection=clamp(probe*(latError*ay-lonError*ax)/determinant,-20,20)
+    impulse=plus(impulse,plus(scale(along,alongCorrection),scale(across,acrossCorrection)))
+    result=simulate(impulse)
+  }
+  if(!result.track||!setBurn(ship,epoch,impulse,'Point-to-point burn'))return false
+  ship.goal=goal
+  ship.landingTrack=result.track
+  return true
+}
+
 function verifyDirectFlight(ship:Craft,epoch:number):LandingTrackPoint[]|undefined{
   const trial:Session={clock:epoch,ships:[ship],chosen:ship.id,serial:ship.id,message:''}
   const track:LandingTrackPoint[]=[]
   const body=bodies.Earth
   while(trial.clock-epoch<5800&&ship.status==='flight'){
     const height=altitude(ship)
-    if(height<130000&&trial.clock-(track.at(-1)?.at??-Infinity)>=18)
+    if((ship.config.earthDestination==='Indian Ocean'||height<130000)&&trial.clock-(track.at(-1)?.at??-Infinity)>=18)
       track.push({...coordinates(ship.position,body.rotation,trial.clock),at:trial.clock,altitude:height})
     const dt=Math.min(integrationStep(trial),2)
     trial.clock+=dt
     ship.elapsed=trial.clock
     fly(trial,ship,dt)
     if(ship.gLoad>9||ship.fuel<2500)return
+    if(ship.config.earthDestination==='Indian Ocean'){
+      if(height>oceanApogeeLimit)return
+      if(ship.phase==='Suborbital coast'&&elements(ship.position,ship.velocity,body).periapsis>=100000)return
+    }
   }
-  return ship.status==='landed'?track:undefined
+  if(ship.status!=='landed')return
+  track.push({...coordinates(ship.position,body.rotation,trial.clock),at:trial.clock,altitude:altitude(ship)})
+  return track
 }
 
 export function planLanding(session:Session,craft:Craft, latitude:number,longitude:number,site:string) {
@@ -872,12 +932,12 @@ function fly(session:Session,craft:Craft,dt:number) {
   if(craft.kind==='ship'&&destination&&!craft.goal&&craft.config.mode==='Autopilot'){
     const custom=destination==='Coordinates'
     const firstCheck=destination==='Pamplona'?230:190
-    const routeChecks=destination==='Indian Ocean'?[220,245,270,295,315,330]:
+    const routeChecks=destination==='Indian Ocean'?[oceanHandoff]:
       custom?[105,155,190,220,245,270,295,315,330]:[firstCheck,firstCheck+15,firstCheck+30]
     const attempt=routeChecks.find(at=>elapsedSinceRelease>=at&&elapsedSinceRelease-dt<at)
     if(attempt!==undefined){
       const target=earthRouteTarget(craft.config)
-      if(target&&planDirectLanding(session,craft,target,dt)){
+      if(target&&(destination==='Indian Ocean'?planIndianOceanFlight(craft,session.clock-dt):planDirectLanding(session,craft,target,dt))){
         session.message='Direct flight to '+target.site+' planned.'
       }else if(attempt===routeChecks.at(-1)){
         session.message='No direct flight solution for '+(target?.site??destination)+'. Continuing to parking orbit.'
@@ -920,7 +980,13 @@ function fly(session:Session,craft:Craft,dt:number) {
       const main=vehicle.ship.engineThrust
       const engines=remaining<12?1:6
       order={target:unit(craft.burn.remaining), throttle:Math.min(1,remaining*mass(craft)/(engines*main*Math.max(.3,dt))),engines,phase:craft.burn.label}
-      if(norm(craft.burn.remaining)<.06){craft.burn=undefined;order.throttle=0}
+      if(norm(craft.burn.remaining)<.06){
+        if(craft.burn.label==='Point-to-point burn'&&craft.events)craft.events.SECO??=craft.flightTime
+        if(craft.config.earthDestination==='Indian Ocean'&&craft.burn.label==='Point-to-point burn')
+          order.phase='Suborbital coast'
+        craft.burn=undefined
+        order.throttle=0
+      }
     } else if(craft.burn) {
       if(craft.burn.at-session.clock<45)order.target=unit(craft.burn.remaining)
       order.phase='Coast to maneuver'
@@ -983,7 +1049,8 @@ function fly(session:Session,craft:Craft,dt:number) {
   const poweredStagingTurn=order.phase==='Separation flip'||(order.phase==='Ship ascent'&&elapsedSinceRelease<12)
   const terminalApproach=(recovering&&height<650)||order.phase==='Landing flip'||order.phase==='Final descent'
   const requiredAlignment=craft.burn ? .9997 : terminalApproach ? .88 : .975
-  const autoThrottle=poweredFlip?flipPower:poweredStagingTurn||alignment>requiredAlignment?order.throttle:0
+  const oceanAscent=order.phase==='Point-to-point burn'&&craft.config.earthDestination==='Indian Ocean'
+  const autoThrottle=poweredFlip?flipPower:poweredStagingTurn||oceanAscent||alignment>requiredAlignment?order.throttle:0
   const command=separationClearance?order.throttle:automatic?autoThrottle:craft.command.throttle
   const engines=automatic||separationClearance?order.engines:Math.min(cfg.engines,craft.manualEngines??order.engines)
   const available=engines*cfg.engineThrust
@@ -1031,7 +1098,8 @@ function fly(session:Session,craft:Craft,dt:number) {
   }
   if(craft.kind==='ship'){
     const o=elements(craft.position,craft.velocity,body)
-    if(!insertion && o.periapsis>Math.min(130000,body.radius*.035)&&o.eccentricity<1)craft.status='orbit'
+    const directLanding=craft.config.earthDestination&&craft.goal?.type==='land'
+    if(!insertion && !directLanding && o.periapsis>Math.min(130000,body.radius*.035)&&o.eccentricity<1)craft.status='orbit'
     else if(craft.status==='orbit')craft.status='flight'
     if(craft.status==='orbit'&&craft.stagedAt!==undefined&&craft.events)craft.events.SECO??=craft.flightTime
   }

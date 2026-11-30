@@ -240,21 +240,38 @@ for(const [site,deadline] of [['Pamplona',2400],['Cape Canaveral',1600]] as cons
   })
 }
 
-test('Indian Ocean preset splashes down on a direct trajectory',()=>{
-  const config=configureEarthRoute({mode:'Autopilot',target:200,earthDestination:'Indian Ocean'})
-  assert.ok(config)
-  const session=newSession(config)
-  const ship=selected(session)
-  start(ship)
-  assert.ok(until(session,5100,()=>{
-    assert.notEqual(ship.status,'orbit',session.message)
-    assert.notEqual(ship.status,'impact')
-    return ship.status==='landed'
-  }),session.message)
-  assert.equal(ship.phase,'Indian Ocean splashdown')
-  assert.deepEqual([ship.latitude,ship.longitude],landingSites['Indian Ocean'])
-  assert.equal(session.ships.find(craft=>craft.kind==='booster')?.status,'caught')
-})
+for(const skip of [false,true]){
+  test('Indian Ocean ascent stays powered until its low suborbital coast'+(skip?' at high warp':''),()=>{
+    const config=configureEarthRoute({mode:'Autopilot',target:200,earthDestination:'Indian Ocean'})
+    assert.ok(config)
+    const session=newSession(config)
+    const ship=selected(session)
+    start(ship)
+    if(skip)skipCountdown(ship)
+    let apogee=0, coastStarted=false, cutoffTime=0, carry=0
+    const observe=()=>{
+      assert.notEqual(ship.status,'orbit',session.message)
+      assert.notEqual(ship.status,'impact')
+      apogee=Math.max(apogee,altitude(ship))
+      if(!coastStarted&&ship.phase==='Suborbital coast'){
+        coastStarted=true
+        cutoffTime=ship.flightTime
+      }
+      if(ship.kind==='ship'&&!coastStarted)assert.ok(ship.engineCount>0,ship.phase)
+    }
+    while(session.clock<4300&&ship.status!=='landed'){
+      if(skip)carry=advanceFrame(session,.15+carry,90,observe)
+      else {advance(session,.05);observe()}
+    }
+    assert.ok(coastStarted)
+    assert.ok(cutoffTime>430&&cutoffTime<485)
+    assert.ok(apogee>200000&&apogee<255000,'Apogee was '+apogee)
+    assert.ok(ship.landingTrack && ship.landingTrack.some(point=>point.altitude>200000))
+    assert.equal(ship.phase,'Indian Ocean splashdown',session.message)
+    assert.deepEqual([ship.latitude,ship.longitude],landingSites['Indian Ocean'])
+    assert.equal(session.ships.find(craft=>craft.kind==='booster')?.status,'caught')
+  })
+}
 
 for(const [latitude,longitude] of [[51.51,-.12],[-12.04,-77.03],[34.052,-118.24]]){
   test('Custom Earth route lands at '+latitude+', '+longitude,()=>{
