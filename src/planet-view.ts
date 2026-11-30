@@ -37,6 +37,18 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
     texture.colorSpace=T.NoColorSpace
     return texture
   }
+  function assignImage(slot:{value:ReturnType<typeof textureFor>},image:HTMLImageElement,repeat=false){
+    const current=slot.value.image
+    // WebGL uses immutable texture storage. Reallocate when a slot changes image size.
+    const width='naturalWidth' in current?current.naturalWidth:current.width
+    const height='naturalHeight' in current?current.naturalHeight:current.height
+    if(width!==image.naturalWidth||height!==image.naturalHeight){
+      slot.value.dispose()
+      slot.value=textureFor(repeat)
+    }
+    slot.value.image=image
+    slot.value.needsUpdate=true
+  }
   const maps=new Map((['earth','weather','orbitCloudDetail','moon',...terrainCoverage.map(tile=>tile.key)] as SceneImage[]).map(key=>{
     const texture=textureFor(!terrainCoverage.some(tile=>tile.key===key))
     if(key==='orbitCloudDetail')texture.wrapT=T.RepeatWrapping
@@ -72,8 +84,7 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
       slot.bounds.value.set(tile.west,tile.south,tile.east,tile.north)
       slot.feather.value=tile.feather
       slot.range.value=tile.range
-      slot.texture.value.image=image
-      slot.texture.value.needsUpdate=true
+      assignImage(slot.texture,image)
       slot.ready.value=1
       onReady()
     }
@@ -90,8 +101,7 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
     const assign=()=>{
       const source=sceneImage(key)
       if(surfaceKey!==key||!source)return
-      surfaceDetail.value.image=source
-      surfaceDetail.value.needsUpdate=true
+      assignImage(surfaceDetail,source,true)
       surfaceReady.value=1
       onReady()
     }

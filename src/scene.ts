@@ -21,6 +21,7 @@ export type CameraView = typeof cameras[number]
 export const qualityLevels = ['Low', 'Medium', 'High'] as const
 export type QualityLevel = typeof qualityLevels[number]
 export type Quality = 'Auto' | QualityLevel
+const companionRenderRange=19_000
 const UP = new T.Vector3(0, 1, 0)
 const delugeAmber = new T.Color('#ff9c51')
 const warmSteam = new T.Color('#ffc98f')
@@ -851,11 +852,14 @@ export function createScene(canvas: HTMLCanvasElement) {
     closeArms(recoveryTower.arms,recoverable,shipCatchHeight)
     const airAngle=(craft:Craft)=>dot(craft.guidance,unit(cross(craft.forward,unit(craft.position))))*3
     animateSurfaces(fleets[flight.kind].surfaces,flight,airAngle(flight))
+    const companionOffset=companion&&companion.primary===flight.primary?minus(companion.position,flight.position):undefined
+    const companionDistance=companionOffset?norm(companionOffset):Infinity
+    const companionInRange=companionDistance<companionRenderRange
     for(const [kind,other] of Object.entries(otherStages)) {
-      const show=companion&&companion.kind===kind&&companion.primary===flight.primary&&norm(minus(companion.position,flight.position))<1900
-      other.stack.visible=Boolean(show)
-      if(show && companion) {
-        other.stack.position.copy(stack.position).add(toLocal(minus(companion.position,flight.position)))
+      const show=companionInRange&&companion?.kind===kind
+      other.stack.visible=show
+      if(show&&companion&&companionOffset) {
+        other.stack.position.copy(stack.position).add(toLocal(companionOffset))
         other.stack.quaternion.setFromUnitVectors(UP,toLocal(companion.forward).normalize())
         other.stack.rotateY(companion.roll)
         poseLunarShip(other,companion)
@@ -1041,12 +1045,14 @@ export function createScene(canvas: HTMLCanvasElement) {
 
     const dawn=flight.status==='orbit'&&backdrop.earth&&dot(solarDirection(flight.elapsed),airVelocity)>0
       && Math.abs(sunVector.y+Math.sqrt(Math.max(0,1-(primary.radius/norm(flight.position))**2)))<.047
+    const watchingStages=flight.stagedAt!==undefined&&companionInRange
+      &&(flight.kind==='ship'&&companion?.kind==='booster'||flight.kind==='booster'&&companion?.kind==='ship')
     let view:CameraView|'Landing'=mode
     if(mode==='Broadcast'){
       const recovery=flight.phase==='Tower catch'||physicalHeight<340&&
         (flight.phase==='Landing burn'||viewingShipTower&&flight.phase==='Final descent')
       if(recovery&&launchSite)view='Tower'
-      else if(flight.hotStage!==undefined||flight.stagedAt!==undefined&&stagedSeconds<9)view='Staging'
+      else if(flight.hotStage!==undefined||watchingStages)view='Staging'
       else if(flight.kind==='booster')view=flight.phase==='Landing burn'?'Tracking':'Grid fin'
       else if(flight.kind==='ship'&&physicalHeight<3500&&['Belly flop','Landing flip','Final descent'].includes(flight.phase))view='Landing'
       else if(dawn)view='Sun'
@@ -1113,6 +1119,14 @@ export function createScene(canvas: HTMLCanvasElement) {
           : stackCenter
         gaze.copy(stack.position).addScaledVector(longAxis,center)
         offset.set(112,54,204)
+        if(watchingStages&&companionOffset){
+          // Widen as the stages separate, then let the companion leave the frame naturally.
+          const coverage=mode==='Staging'?1:1-smooth(3_000,5_000,companionDistance)
+          const halfFrame=Math.tan(rad(fov/2))*Math.min(1,camera.aspect)
+          const pairRadius=companionDistance*.55+bodyHeight*.5
+          gaze.addScaledVector(toLocal(companionOffset),.5*coverage*smooth(100,420,companionDistance))
+          offset.setLength(T.MathUtils.lerp(offset.length(),Math.max(offset.length(),pairRadius/halfFrame),coverage))
+        }
       }
     }
     const spherical=new T.Spherical().setFromVector3(offset)

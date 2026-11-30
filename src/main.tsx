@@ -192,6 +192,10 @@ function FlightDeck() {
     setPaused(v=>!v)
   }
   function changeRate(value: number) { setRate(value) }
+  function playAtNormalSpeed() {
+    changeRate(1)
+    setPaused(false)
+  }
   function switchCamera() { setCamera(v => cameras[(cameras.indexOf(v) + 1) % cameras.length]) }
   function cycleHud() { setHud(v => v === 'full' ? 'cinematic' : v === 'cinematic' ? 'hidden' : 'full') }
   function changeVariant(variant:ShipVariant){
@@ -465,6 +469,7 @@ function FlightDeck() {
   const locationName=snap.kind==='stack'||snap.kind==='booster'?'STARBASE, TEXAS':snap.primary.toUpperCase()+' FLIGHT OPERATIONS'
   const earthDestination=snap.config.earthDestination
   const rates=[1,2,4,8,30,100,400,1600,6400,25000,100000,500000,2000000]
+  const showPlay = paused || rate > 1
   const visibleHud = hud !== 'hidden'
   const panel = hud === 'full'
 
@@ -604,7 +609,7 @@ function FlightDeck() {
             </div>
             <IconButton title="Trajectory overlay" selected={showTrajectory} onClick={()=>setShowTrajectory(value=>!value)}><Orbit size={16}/></IconButton>
             {recording.current.available&&!reviewing&&<IconButton title="Replay flight" onClick={()=>seekReplay(recording.current.end)}><Rewind size={16}/></IconButton>}
-            {!ready&&!reviewing&&<IconButton title={paused?'Play flight':'Pause flight'} onClick={togglePause}>{paused?<Play size={16}/>:<Pause size={16}/>}</IconButton>}
+            {!ready&&!reviewing&&<IconButton title={rate>1?'Play at normal speed':paused?'Play flight':'Pause flight'} onClick={showPlay?playAtNormalSpeed:togglePause}>{showPlay?<Play size={16}/>:<Pause size={16}/>}</IconButton>}
             {!ready&&!reviewing&&<label className="warp-select"><SkipForward size={13}/><select aria-label="Time acceleration" value={rate} onChange={e=>changeRate(+e.target.value)}>{rates.map(n=><option value={n} key={n}>{format(n)}×</option>)}</select></label>}
             <div className="zoom-commands">
               <IconButton title="Zoom out" onClick={()=>renderer.current?.zoom(145)}><Minus size={16}/></IconButton>
