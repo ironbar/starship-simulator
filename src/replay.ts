@@ -1,3 +1,4 @@
+import {ProfileHistory} from './profile'
 import { clamp, unit, type Vector } from './physics'
 import type { Craft, Session } from './session'
 
@@ -10,6 +11,7 @@ export const replayEvents = [
 export type ReplayEvent = typeof replayEvents[number][0]
 
 export class FlightRecording {
+  readonly profile=new ProfileHistory()
   private frames:Session[]=[]
   private markers=new Map<number,Map<ReplayEvent,number>>()
 
@@ -21,6 +23,7 @@ export class FlightRecording {
   capture(session:Session,force=false){
     const last=this.frames.at(-1)
     if(last&&session.clock<last.clock)return
+    this.profile.capture(session)
     let newEvent=false
     for(const craft of session.ships){
       const launch=craft.kind==='booster'?(craft.related??craft.id):craft.id

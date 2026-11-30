@@ -571,3 +571,21 @@ kbd { display: inline-block; border: 1px solid #ffffff2b; background: #0f131b; b
 .map-tools button[aria-pressed=true] { border-color:#f6a07a90; color:#ffd0b7; }
 .sandbox-settings { margin:13px 0; padding-block:12px; border-block:1px solid var(--line); }
 .sandbox-settings h3 { font-size:13px; margin:0 0 8px; }
+
+.view-profile .stage,.view-profile .telemetry,.view-profile .replay-console{display:none}
+.flight-profile{max-width:1000px;width:100%;margin:0 auto;padding:clamp(12px,3vw,32px);background:#101721;color:#e9edf3}
+.flight-profile h1{font:600 2rem 'Barlow Condensed',sans-serif;margin:0 0 14px}
+.profile-legend{display:flex;gap:6px;flex-wrap:wrap}
+.profile-legend button[aria-pressed=false]{opacity:.45}
+.flight-profile figure{margin:16px 0 0}
+.flight-profile figcaption{font-size:.85rem}
+.flight-profile svg{display:block;width:100%;max-height:150px}
+.flight-profile svg text{font:10px monospace;fill:#ccd5e0}
+.coast-locator,.recovery-feed{position:absolute;z-index:2;right:1rem;top:5.5rem;margin:0;width:clamp(130px,22vw,320px);background:#0d1420;border:1px solid #546170;border-radius:5px;overflow:hidden;pointer-events:none}
+.coast-locator{max-width:150px;text-align:center}
+.coast-locator canvas{display:block;width:75%;height:auto;margin:auto}
+.recovery-feed canvas{display:block;width:100%;aspect-ratio:16/9}
+.profile-legend button{background:#171f2b;border:1px solid #495668;border-radius:4px;padding:4px 8px}
+.coast-locator figcaption,.recovery-feed span{display:block;font:10px 'IBM Plex Mono',monospace;color:white;padding:4px 7px}
+.tower-offline{position:absolute;inset:45% 0 auto;text-align:center;color:#d5dde7}
+@media(max-width:650px){.coast-locator,.recovery-feed{top:4.9rem;right:.4rem;width:118px}.flight-profile{padding:12px}.flight-profile svg text{font-size:13px}}

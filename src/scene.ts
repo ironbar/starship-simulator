@@ -16,7 +16,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { dot, cross, hotStageShipThrottle, unit, scale, minus, norm, rad, siteFrame, telemetry, turnTowards, vehicle, type Vector } from './physics'
 
-export const cameras = ['Drone', 'Ground', 'Chase', 'Tower', 'Aft', 'Flap', 'Grid fin', 'Staging', 'Nose', 'Sun', 'Moon', 'Broadcast'] as const
+export const cameras = ['Drone', 'Ground', 'Chase', 'Tracking', 'Tower', 'Aft', 'Flap', 'Grid fin', 'Staging', 'Nose', 'Sun', 'Moon', 'Broadcast'] as const
 export type CameraView = typeof cameras[number]
 export const qualityLevels = ['Low', 'Medium', 'High'] as const
 export type QualityLevel = typeof qualityLevels[number]
@@ -785,7 +785,6 @@ export function createScene(canvas: HTMLCanvasElement) {
     const shipTowerBase=pointOnBody(bodies.Earth,25.997,shipTowerLongitude,flight.elapsed)
     recoveryTower.pad.position.copy(toLocal(minus(shipTowerBase,flight.position))).sub(padPosition)
     const viewingShipTower=flight.kind==='ship'&&(flight.catchTower==='ship'||flight.goal?.type==='land'&&flight.goal.tower)
-    const high=physicalHeight>1900||!launchSite
     const longitude=primary.rotation*flight.elapsed
     const toFixed=(v:Vector)=>new T.Vector3(Math.cos(longitude)*v[0]+Math.sin(longitude)*v[1],-Math.sin(longitude)*v[0]+Math.cos(longitude)*v[1],v[2])
     const x=toFixed(frame.east), y=toFixed(frame.up), z=toFixed(scale(frame.north,-1))
@@ -1042,8 +1041,21 @@ export function createScene(canvas: HTMLCanvasElement) {
 
     const dawn=flight.status==='orbit'&&backdrop.earth&&dot(solarDirection(flight.elapsed),airVelocity)>0
       && Math.abs(sunVector.y+Math.sqrt(Math.max(0,1-(primary.radius/norm(flight.position))**2)))<.047
-    const view=mode==='Broadcast' ? (flight.phase==='Tower catch'||(flight.phase==='Landing burn'||viewingShipTower&&flight.phase==='Final descent')&&physicalHeight<340 ? 'Tower' : dawn ? 'Sun' : flight.kind==='booster'&&flight.engineCount>0&&flight.phase==='Boostback' ? 'Aft' : (flight.hotStage!==undefined||flight.stagedAt!==undefined&&stagedSeconds<13) ? 'Staging' : flight.kind==='ship'&&physicalHeight<3500&&['Belly flop','Landing flip','Final descent'].includes(flight.phase) ? 'Landing' : flight.flightTime<8 ? 'Ground' : flight.flightTime<24 ? 'Drone' : 'Chase') : mode
-    const fov=view==='Moon'?7:view==='Sun'?21:39
+    let view:CameraView|'Landing'=mode
+    if(mode==='Broadcast'){
+      const recovery=flight.phase==='Tower catch'||physicalHeight<340&&
+        (flight.phase==='Landing burn'||viewingShipTower&&flight.phase==='Final descent')
+      if(recovery&&launchSite)view='Tower'
+      else if(flight.hotStage!==undefined||flight.stagedAt!==undefined&&stagedSeconds<9)view='Staging'
+      else if(flight.kind==='booster')view=flight.phase==='Landing burn'?'Tracking':'Grid fin'
+      else if(flight.kind==='ship'&&physicalHeight<3500&&['Belly flop','Landing flip','Final descent'].includes(flight.phase))view='Landing'
+      else if(dawn)view='Sun'
+      else if(flight.kind==='ship')view='Flap'
+      else if(flight.flightTime<9)view='Ground'
+      else if(flight.flightTime<23)view='Drone'
+      else view=Math.floor((flight.flightTime-23)/24)%2===0?'Tracking':'Flap'
+    }
+    const fov=view==='Tracking'?12:view==='Moon'?7:view==='Sun'?21:39
     if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix()}
     const narrow=camera.aspect<1.2
     const horizontalOffset=clean?0:(narrow?-11:-70)
@@ -1058,12 +1070,13 @@ export function createScene(canvas: HTMLCanvasElement) {
       gaze.add(new T.Vector3(0,bodyHeight*.43,0))
       offset.copy(new T.Vector3(148,19,277).add(padPosition).sub(gaze))
     } else if(view==='Tower') {
-      gaze.add(new T.Vector3(0,bodyHeight*.43,0))
-      if (high) offset.set(38,2,120)
-      else {
-        gaze.add(new T.Vector3(10,bodyHeight*.13,0))
-        offset.copy(new T.Vector3(112,108,151).add(padPosition).add(viewingShipTower?recoveryTower.pad.position:new T.Vector3()).sub(gaze))
-      }
+      gaze.copy(padPosition)
+      if(viewingShipTower)gaze.add(recoveryTower.pad.position)
+      gaze.add(new T.Vector3(17,68,-2))
+      offset.set(115,22,185)
+    } else if(view==='Tracking'){
+      gaze.addScaledVector(longAxis,bodyHeight*.47)
+      offset.set(1,-.46,1.5).normalize().multiplyScalar(bodyHeight*6.6)
     } else if(view==='Landing') {
       if(view!==previousView||previousId!==flight.id||flight.phase==='Belly flop'){
         const side=new T.Vector3().crossVectors(UP,longAxis)
@@ -1104,7 +1117,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     offset.setFromSpherical(spherical)
     const viewChanged=previousView!==view||previousId!==flight.id
     if(viewChanged&&previousId!==flight.id){viewOffset.copy(offset);viewAim.copy(gaze)}
-    const moving=mode==='Broadcast'&&!switched&&view!=='Staging'
+    const moving=mode==='Broadcast'&&!viewChanged&&!switched&&view!=='Staging'
     const blend=moving&&dt>0?1-Math.exp(-dt*4.5):1
     viewOffset.lerp(offset,blend);viewAim.lerp(gaze,blend)
     previousView=view;previousId=flight.id

@@ -1,3 +1,5 @@
+import {FlightProfile} from './profile'
+import {RecoveryFeed,CoastLocator} from './broadcast-feed'
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -14,7 +16,7 @@ import '@fontsource/ibm-plex-mono/latin-500.css'
 import '@fontsource/barlow-condensed/latin-500.css'
 import '@fontsource/barlow-condensed/latin-600.css'
 import '@fontsource/barlow-condensed/latin-700.css'
-import { setFlightMode, clamp, hotStageShipEngines, hotStageShipThrottle, skipCountdown, start, telemetry, vehicle, type Mode, type EarthDestination, type ShipVariant } from './physics'
+import { siteFrame, setFlightMode, clamp, hotStageShipEngines, hotStageShipThrottle, skipCountdown, start, telemetry, vehicle, type Mode, type EarthDestination, type ShipVariant } from './physics'
 import { addLaunch, advanceFrame, bodyFor, capacity, configureEarthRoute, earthRouteTarget, earthRouteInclination, maxRate, newSession, refillPropellant, resetPad, selected, separate, type Craft } from './session'
 import { elements } from './orbit'
 import { coordinates, regionAt } from './geography'
@@ -32,14 +34,12 @@ import './style.css'
 const modes: Mode[] = ['Assisted', 'Autopilot', 'Manual']
 function broadcastTarget(flight:Craft, companion:Craft|undefined, camera:CameraView) {
   if(camera!=='Broadcast'||companion?.kind!=='booster')return flight
-  const powered=companion.engineCount>0&&(companion.phase==='Boostback'||companion.phase==='Landing burn')
-  const caught=companion.events?.['Tower catch']
-  if(powered||companion.status==='caught'&&caught!==undefined&&flight.flightTime-caught<6)return companion
+  if(companion.phase==='Landing burn'||companion.phase==='Tower catch'&&companion.status!=='caught')return companion
   return flight
 }
 
 const cameraHelp: Record<CameraView, string> = {
-  Drone: 'Aerial view', Ground: 'Ground tracking', Chase: 'Free chase', Tower: 'Launch tower', Aft: 'Engine view', Flap: 'Ship-mounted view', 'Grid fin': 'Booster-mounted view', Staging: 'Both stages', Nose: 'Forward view', Sun: 'Solar view', Moon: 'Lunar view', Broadcast: 'Automatic director',
+  Drone: 'Aerial view', Ground: 'Ground tracking', Chase: 'Free chase', Tracking: 'Long-lens tracking', Tower: 'Fixed pad overview', Aft: 'Engine view', Flap: 'Ship-mounted view', 'Grid fin': 'Booster-mounted view', Staging: 'Both stages', Nose: 'Forward view', Sun: 'Solar view', Moon: 'Lunar view', Broadcast: 'Automatic director',
 }
 const phaseNames = { ready: 'Awaiting launch', countdown: 'Countdown active', ignition: 'Engine ignition', flight: 'Powered ascent', cutoff: 'Propellant depleted', impact: 'Surface contact', orbit: 'In orbit', caught: 'Tower catch', landed: 'Landed' }
 const format = (value: number, digits = 0) => value.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits })
@@ -82,7 +82,7 @@ function FlightDeck() {
   const [tankerTarget,setTankerTarget]=useState(0)
   const [inclination,setInclination]=useState(25.997)
   const [details,setDetails]=useState(false)
-  const [view,setView]=useState<'flight'|'map'>('flight')
+  const [view,setView]=useState<'flight'|'map'|'profile'>('flight')
   const [ground,setGround]=useState<{latitude:number;longitude:number}>()
   const [showFleet,setShowFleet]=useState(false)
   const [message,setMessage]=useState('')
@@ -432,6 +432,7 @@ function FlightDeck() {
   const ignition = snap.status === 'ignition'
   const launched = ['flight', 'cutoff', 'impact','orbit','caught','landed'].includes(snap.status)
   const effectiveRate = Math.min(rate,maxRate(sim))
+  const towerInRange=snap.primary==='Earth'&&Math.hypot(...snap.position.map((v,i)=>v-siteFrame(snap.elapsed).pad[i]))<9500
   const terrainPosition=coordinates(snap.position,bodyFor(snap).rotation,snap.elapsed)
   const landscape=snap.primary==='Earth'&&regionAt(terrainPosition.latitude,terrainPosition.longitude,1.4)?.name
   const propellant = 100 * snap.fuel / capacity(snap)
@@ -470,6 +471,7 @@ function FlightDeck() {
       <nav aria-label="Main navigation">
         <button aria-label="Flight Deck" className={view==='flight'&&!dialog ? 'active' : ''} onClick={() => {setDialog(null);setView('flight')}}><Crosshair size={15} /> <span>Flight Deck</span></button>
         <button aria-label="Orbit Map" className={view==='map'&&!dialog?'active':''} onClick={()=>{setView('map');setHud('full')}}><Orbit size={16}/><span>Orbit Map</span></button>
+        <button aria-label="Flight Profile" className={view==='profile'&&!dialog?'active':''} onClick={()=>{setDialog(null);setView('profile')}}><Mountain size={15}/><span>Flight Profile</span></button>
         <button aria-label="Flight Data" className={dialog === 'data' ? 'active' : ''} onClick={() => setDialog('data')}><Activity size={15} /> <span>Flight Data</span></button>
         <button aria-label="Controls" className={dialog === 'help' ? 'active' : ''} onClick={() => setDialog('help')}><CircleHelp size={15} /> <span>Controls</span></button>
       </nav>
@@ -477,8 +479,9 @@ function FlightDeck() {
     </header>
 
     <main className="deck">
+      {view==='profile'&&<FlightProfile history={recording.current.profile} time={clockNow}/>}
       <section className={'stage ' + (view==='map'?'map-stage':'')} aria-label={view==='map'?'Orbital planning view':'Live flight scene'}>
-        <canvas ref={canvas} className={'world ' + (view==='map'?'world-hidden':'')} aria-label="Interactive 3D view of the launch site and rocket"
+        <canvas ref={canvas} className={'world ' + (view==='map'||camera==='Tower'&&!towerInRange?'world-hidden':'')} aria-label="Interactive 3D view of the launch site and rocket"
           onPointerDown={e => {
             e.currentTarget.setPointerCapture(e.pointerId)
             contacts.current.set(e.pointerId, {x:e.clientX, y:e.clientY})
@@ -577,12 +580,15 @@ function FlightDeck() {
             </>}
           </div>
         </div>}
+        {view==='flight'&&camera==='Broadcast'&&snap.kind==='ship'&&booster&&broadcastCraft.id===snap.id&&booster.status==='flight'&&<RecoveryFeed booster={booster}/>}
+        {view==='flight'&&visibleHud&&camera==='Broadcast'&&hasOrbit&&snap.primary==='Earth'&&broadcastCraft.id===snap.id&&<CoastLocator {...terrainPosition}/>}
+        {visibleHud && view==='flight'&&camera==='Tower'&&!towerInRange&&<div className="tower-offline">Tower camera outside local scene</div>}
         {visibleHud && view==='flight' && <div className="scene-bottom">
           <div className="source"><Radio size={15}/><span>{camera.toUpperCase()}<i/>{(broadcastCraft.id!==snap.id?(broadcastCraft.name+' · '+broadcastCraft.phase):cameraHelp[camera]).toUpperCase()}{landscape&&metrics.altitude>550&&<em>NASA EARTHDATA · MAPZEN TERRAIN</em>}</span></div>
           <div className="view-tools">
             <div className="camera-picker">
               <button className="camera-button" aria-expanded={cameraMenu} onClick={()=>setCameraMenu(v=>!v)}><Video size={16}/><span>{camera}</span><span className="chevron"/></button>
-              {cameraMenu && <div className="camera-menu">{cameras.map(item=><button key={item} className={camera===item?'current':''} onClick={()=>{ setCamera(item); setCameraMenu(false) }}>{item}<small>{cameraHelp[item]}</small></button>)}</div>}
+              {cameraMenu && <div className="camera-menu">{cameras.map(item=><button key={item} disabled={item==='Tower'&&!towerInRange} className={camera===item?'current':''} onClick={()=>{ setCamera(item); setCameraMenu(false) }}>{item}<small>{cameraHelp[item]}</small></button>)}</div>}
             </div>
             <IconButton title="Trajectory overlay" selected={showTrajectory} onClick={()=>setShowTrajectory(value=>!value)}><Orbit size={16}/></IconButton>
             {recording.current.available&&!reviewing&&<IconButton title="Replay flight" onClick={()=>seekReplay(recording.current.end)}><Rewind size={16}/></IconButton>}

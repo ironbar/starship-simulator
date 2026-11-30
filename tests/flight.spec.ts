@@ -102,3 +102,18 @@ test('trajectory is opt-in and the sandbox refill applies to the selected ship',
   await page.getByRole('button',{name:'Trajectory overlay',exact:true}).click()
   await expect(trace).toHaveCount(0)
 })
+
+test('coasting broadcast shows Earth position and the flight profile plots the recorded ship',async({page})=>{
+  await page.goto('./')
+  await page.getByRole('button',{name:'Practice a flight phase',exact:true}).click()
+  await page.getByRole('button',{name:/Orbital maneuvers Start in Earth orbit/}).click()
+  await page.getByRole('button',{name:'Flight Deck',exact:true}).click()
+  await expect(page.getByRole('img',{name:'Earth ground position'})).toBeVisible()
+  await page.getByRole('button',{name:'Flight Profile',exact:true}).click()
+  for(const metric of ['altitude','speed','acceleration']){
+    await expect(page.getByRole('img',{name:metric+' by elapsed session time'})).toBeVisible()
+  }
+  const ship=page.getByRole('button',{name:/Flight 1 · Starship/})
+  await ship.click()
+  await expect(ship).toHaveAttribute('aria-pressed','false')
+})
