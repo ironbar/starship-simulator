@@ -48,7 +48,7 @@ export function makeLaunchSteam() {
         float depth=min(exitPlane.x,min(exitPlane.y,exitPlane.z))-entry;
         if(depth<=0.)discard;
 
-        float expansion=1.-exp(-max(0.,time+8.)*.32);
+        float expansion=1.-exp(-max(0.,time+1.65)*.48);
         float blast=smoothstep(-1.25,2.65,time);
         float growth=1.-exp(-max(0.,time+.7)*.083);
         float drift=max(0.,time)*2.35;

@@ -644,18 +644,44 @@ export function createScene(canvas: HTMLCanvasElement) {
   const steamVolume=renderer?makeLaunchSteam():undefined
   if(steamVolume)scene.add(steamVolume)
   const waterJets=new T.Group()
-  const jetMaterial=new T.MeshBasicMaterial({color:0xc4e5ec,transparent:true,opacity:0,depthWrite:false})
+  // Alternate transparent channels and bright aerated streaks across each sheet.
+  const sheetCanvas=document.createElement('canvas')
+  sheetCanvas.width=128
+  sheetCanvas.height=128
+  const sheetContext=sheetCanvas.getContext('2d')!
+  const pixels=sheetContext.createImageData(128,128)
+  for(let y=0;y<128;y++)for(let x=0;x<128;x++){
+    const phase=y*Math.PI/64
+    const streak=.5+.5*Math.sin(x*.73+1.8*Math.sin(phase+x*.09))
+    const foam=streak*(.65+.35*Math.cos(x*.19-phase*2))
+    const i=4*(128*y+x)
+    pixels.data.set([185+66*foam,215+39*foam,225+30*foam,
+      (70+175*foam)*Math.sin(Math.PI*x/127)**.45],i)
+  }
+  sheetContext.putImageData(pixels,0,0)
+  const sheetMap=new T.CanvasTexture(sheetCanvas)
+  sheetMap.wrapT=T.RepeatWrapping
+  sheetMap.colorSpace=T.SRGBColorSpace
+  const jetMaterial=new T.MeshBasicMaterial({map:sheetMap,transparent:true,side:T.DoubleSide,depthWrite:false})
   for(let outlet=0;outlet<8;outlet++){
-    const angle=outlet*Math.PI/4
-    for(const fan of [-1,0,1]){
-      const points=Array.from({length:13},(_,i)=>{
-        const t=i/12
-        const radius=3.6+(18-Math.abs(fan)*2)*t
-        const direction=angle+fan*.14*t
-        return new T.Vector3(Math.cos(direction)*radius,.7+15*t-13*t*t,Math.sin(direction)*radius)
-      })
-      waterJets.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points),12,.19,5,false),jetMaterial))
+    const vertices:number[]=[], uv:number[]=[], indices:number[]=[]
+    for(let row=0;row<=20;row++)for(let column=0;column<=8;column++){
+      const t=row/20, lateral=column/4-1
+      const angle=outlet*Math.PI/4+lateral*(.13+.23*t)
+      const radius=3.6+t*(26+1.7*Math.cos(outlet*2.7)-3*lateral*lateral)
+      const height=(1-t)*(.9+(33-5*lateral*lateral)*t)
+      vertices.push(radius*Math.cos(angle),height,radius*Math.sin(angle))
+      uv.push(column/8,t*1.7)
+      if(row<20&&column<8){
+        const i=row*9+column
+        indices.push(i,i+1,i+9,i+1,i+10,i+9)
+      }
     }
+    const sheet=new T.BufferGeometry()
+    sheet.setAttribute('position',new T.Float32BufferAttribute(vertices,3))
+    sheet.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+    sheet.setIndex(indices)
+    waterJets.add(new T.Mesh(sheet,jetMaterial))
   }
   scene.add(waterJets)
   const droplet=waterDropletTexture()
@@ -897,12 +923,14 @@ export function createScene(canvas: HTMLCanvasElement) {
     }
     const padScene=flight.kind==='stack'&&launchSite&&physicalHeight<3400
     const spray=sprayPressure(prep.t)
+    const ignited=flight.ignitionTime>0&&(flight.engineCount>0||flight.flightTime>0)
     const impingement=padScene?power*spray*(1-smooth(25,95,physicalHeight)):0
     waterJets.visible=padScene&&spray>.01
     if(waterJets.visible){
       waterJets.position.copy(padPosition)
       waterJets.scale.set(.70+.30*spray,spray, .70+.30*spray)
-      jetMaterial.opacity=spray*(.68-.43*impingement)
+      sheetMap.offset.y=-prep.t*1.9
+      jetMaterial.opacity=spray*(.96-.24*impingement)
     }
     delugeGlow.visible=impingement>.005
     delugeGlow.position.copy(padPosition).add(effectPosition.set(1.5,4,1.8))
@@ -911,12 +939,12 @@ export function createScene(canvas: HTMLCanvasElement) {
     delugeLight.position.copy(delugeGlow.position)
     delugeLight.intensity=impingement*6900
     if(steamVolume){
-      const amount=padScene?smooth(-7.8,-5.3,prep.t)*(1-smooth(19,51,prep.t)):0
+      const amount=padScene&&ignited?smooth(0,.85,flight.ignitionTime)*(1-smooth(19,51,prep.t)):0
       steamVolume.visible=amount>.012
       steamVolume.position.copy(padPosition)
       const uniforms=steamVolume.material.uniforms
       uniforms.time.value=prep.t
-      uniforms.amount.value=amount*(.34+.66*smooth(-1.65,2.4,prep.t))
+      uniforms.amount.value=amount
       uniforms.heat.value=impingement
       uniforms.samples.value=level==='Low'?14:level==='Medium'?21:28
       uniforms.sun.value.copy(sunVector)
@@ -962,10 +990,10 @@ export function createScene(canvas: HTMLCanvasElement) {
         const height=.7+(12+random(3)*6)*seconds*Math.sqrt(pressure)-10.8*seconds*seconds
         if(height<0){sprite.visible=false;continue}
         sprite.position.copy(padPosition).add(effectPosition.set(Math.cos(angle)*distance,height,Math.sin(angle)*distance))
-        sprite.scale.set(.32+age*1.55,2.8-age*1.5,1)
+        sprite.scale.set(.65+age*2.0,3.6-age*1.4,1)
         sprite.material.rotation=-Math.cos(angle)*(age*.85+.24)
         sprite.material.color.set('#d4efff')
-        sprite.material.opacity=pressure*.63*(1-smooth(.55,1,age))
+        sprite.material.opacity=pressure*.88*(1-smooth(.55,1,age))
       }else if(kind==='vent'){
         const power=padScene?prep.vent:0
         sprite.visible=power>.01
@@ -989,8 +1017,8 @@ export function createScene(canvas: HTMLCanvasElement) {
         const seconds=age*lifetime
         const birth=prep.t-seconds
         const pressure=padScene?sprayPressure(birth):0
-        const impact=flight.ignitionTime>0?(1-smooth(5,12,birth))*smooth(-1.68,-.36,birth):0
-        const vapor=pressure*(.19+impact*.81)
+        const impact=ignited?(1-smooth(5,12,birth))*smooth(-1.65,-.36,birth):0
+        const vapor=pressure*impact
         sprite.visible=vapor>.013
         if(!sprite.visible)continue
         const speed=(5.3+random(12)*13.8)*(1+impact*1.63)
@@ -1177,6 +1205,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       plasma.forEach(sprite=>sprite.material.dispose())
       vaporMaps.forEach(texture=>texture.dispose())
       droplet.dispose()
+      sheetMap.dispose()
       jetMaterial.dispose()
       delugeGlow.material.dispose()
       stagingExhaust.forEach(sprite=>sprite.material.dispose())
