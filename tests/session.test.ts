@@ -61,18 +61,23 @@ test('nominal mission hot stages, catches Super Heavy, and inserts Starship with
   assert.deepEqual(ship.activeEngines,[30,31,32])
   assert.ok((ship.shipFuel??Infinity)<(before??0))
   assert.ok(until(session,200,()=>session.ships.length===2))
+  assert.ok((ship.events?.['Stage sep']??0)-(ship.events?.MECO??0)>2.8)
   const booster=session.ships[1]
   assert.equal(booster.kind,'booster')
   assert.equal(ship.kind,'ship')
   assert.ok(ship.fuel<(before??1_200_000))
-  assert.ok(norm(minus(ship.velocity,booster.velocity))>3.9)
+  assert.ok(norm(minus(ship.velocity,booster.velocity))<.5,'release must preserve velocity continuity')
   assert.equal(ship.engineCount,6)
   assert.deepEqual(ship.activeEngines,[0,1,2,3,4,5])
   assert.equal(booster.engineCount,3)
   assert.ok(ship.throttle>0,'the upper stage must remain lit after release')
   assert.ok(dot(ship.forward,booster.forward)>.999)
 
+  const separationAxis=ship.forward
   const releasedAt=session.clock
+  const releaseSpacing=dot(minus(ship.position,booster.position),separationAxis)
+  advance(session,.5)
+  assert.ok(dot(minus(ship.position,booster.position),separationAxis)>releaseSpacing)
   let boostbackIgnition:number|undefined
   let landingIgnition:number|undefined
   let peakBoostbackEngines=0
@@ -80,7 +85,7 @@ test('nominal mission hot stages, catches Super Heavy, and inserts Starship with
   while(session.clock<560&&(ship.status!=='orbit'||booster.status!=='caught')){
     advance(session,1/60)
     if(session.clock-releasedAt<8)assert.equal(ship.engineCount,6,'Starship must stay lit as it pitches away')
-    if(session.clock-releasedAt<1.25)assert.equal(booster.engineCount,3,'Super Heavy must remain lit through release and the initial flip')
+    if(boostbackIgnition===undefined&&booster.phase!=='Boostback')assert.equal(booster.engineCount,3,'Super Heavy must remain lit through clearance and the flip')
     if(booster.phase==='Boostback'&&booster.engineCount>0){
       boostbackIgnition??=booster.flightTime
       peakBoostbackEngines=Math.max(peakBoostbackEngines,booster.engineCount)
@@ -347,8 +352,7 @@ test('lunar HLS stays selected through hot staging and is used in lunar practice
   const craft=selected(session)
   craft.config.variant='lunar'
   assert.ok(separate(session,craft))
-  advance(session,2)
-  assert.equal(craft.kind,'ship')
+  assert.ok(until(session,4,()=>craft.kind==='ship'))
   assert.equal(craft.config.variant,'lunar')
   assert.match(craft.name,/^Starship HLS /)
   assert.equal(selected(loadScenario('moonorbit')).config.variant,'lunar')

@@ -139,8 +139,11 @@ export function separate(session:Session,stack:Craft) {
   }
   if(stack.hotStage!==undefined)return false
   stack.mecoAt=session.clock
-  stack.hotStage=session.clock+1.1
-  stack.shipIgnition=-.48
+  // Let the three center engines settle before igniting the upper stage.
+  const upperStageIgnitionDelay=2.3
+  const hotStageOverlap=.8
+  stack.hotStage=session.clock+upperStageIgnitionDelay+hotStageOverlap
+  stack.shipIgnition=-upperStageIgnitionDelay
   stack.phase='Booster MECO'
   if(stack.events)stack.events.MECO=stack.flightTime
   return true
@@ -151,12 +154,10 @@ function releaseStages(session:Session,stack:Craft) {
   const upperFuel=stack.shipFuel??vehicle.ship.propellant
   const shipThrottle=hotStageShipThrottle(stack)
   const shipEngines=shipThrottle>0?hotStageShipEngines:[]
-  const shipMass=vehicle.ship.dry+upperFuel
-  const boosterMass=vehicle.booster.dry+stack.fuel
-  const separationSpeed=4
-  const impulse=scale(stack.forward,separationSpeed/(1/shipMass+1/boosterMass))
-  const booster:Craft={...stack, id, kind:'booster', related:stack.id, name:'Super Heavy '+stack.id,phase:'Separation flip',
-    velocity:minus(stack.velocity,scale(impulse,1/boosterMass)), recovery:'return',hotStage:undefined,shipIgnition:undefined,
+  // The vehicle state is at the base of the stack. At release the two
+  // stages inherit its velocity and pull apart under their own thrust.
+  const booster:Craft={...stack, id, kind:'booster', related:stack.id, name:'Super Heavy '+stack.id,phase:'Separation clearance',
+    recovery:'return',hotStage:undefined,shipIgnition:undefined,
     config:{...stack.config,mode:stack.config.boosterMode??'Autopilot'}, command:{pitch:0,yaw:0,roll:0,throttle:0},
     stagedAt:session.clock, activeEngines:stack.activeEngines, engineCount:stack.engineCount }
   if(stack.events)stack.events['Stage sep']=stack.flightTime
@@ -164,7 +165,7 @@ function releaseStages(session:Session,stack:Craft) {
   Object.assign(stack,{
     kind:'ship',name:(stack.config.role==='tanker'?'Tanker ':stack.config.variant==='lunar'?'Starship HLS ':'Starship ')+stack.id,
     position:plus(stack.position,scale(stack.forward,vehicle.booster.height)),
-    velocity:plus(stack.velocity,scale(impulse,1/shipMass)),fuel:upperFuel,hotStage:undefined,shipIgnition:undefined,
+    fuel:upperFuel,hotStage:undefined,shipIgnition:undefined,
     stagedAt:session.clock, related:id, phase:'Ship ascent', throttle:shipThrottle, engineCount:shipEngines.length, activeEngines:shipEngines,
     flow:shipThrottle*shipEngines.length*vehicle.ship.engineThrust/(vehicle.ship.isp*standardGravity),
     orbitNormal:direction,
@@ -210,11 +211,13 @@ function approach(craft:Craft, body:Body, t:number, latitude:number, longitude:n
     const change=plus(minus(returnVelocity,horizontal),scale(frame.up,-Math.max(0,frame.vertical-555)))
     const seconds=t-(craft.stagedAt??t)
     if(seconds<.62)return {target:craft.forward,throttle:.66,engines:3,phase:'Separation clearance'}
-    if(seconds<1.3)return {target:unit(plus(scale(frame.up,.13),scale(heading,.95))),throttle:.58,engines:3,phase:'Separation flip'}
+    const target=unit(change)
+    const aligned=dot(craft.forward,target)>.975
+    if(seconds<5||(seconds<11&&!aligned))
+      return {target,throttle:.58,engines:3,phase:'Separation flip'}
     if(norm(change)>7 && remainingHeight>16000 && craft.fuel>170000) {
       const main=norm(change)>65?13:3
-      const target=unit(change)
-      const phase=dot(craft.forward,target)>.975?'Boostback':'Boostback alignment'
+      const phase=aligned?'Boostback':'Boostback alignment'
       return {...guidanceAcceleration(craft,scale(change,1/4),main*vehicle.booster.engineThrust,main),phase}
     }
     craft.recovery='approach'
@@ -955,7 +958,7 @@ function fly(session:Session,craft:Craft,dt:number) {
   if(automatic){
     const turningForBoostback=order.phase==='Separation flip'||order.phase==='Boostback alignment'
     const turningForCatch=height<1200&&(recovering||craft.landingStart!==undefined)
-    const rate=poweredFlip?(craft.fuel>0?37:0):turningForCatch?30:turningForBoostback?25:12
+    const rate=poweredFlip?(craft.fuel>0?37:0):turningForCatch||turningForBoostback?30:12
     craft.forward=turnTowards(craft.forward,order.target,rad(rate)*dt)
     craft.roll*=Math.exp(-dt)
   } else {

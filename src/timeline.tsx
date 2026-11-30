@@ -2,8 +2,8 @@ import { clamp } from './physics'
 import type { Craft } from './session'
 
 const schedule = [
-  ['Liftoff',0], ['Max Q',53], ['MECO',126], ['Stage sep',129],
-  ['Boostback',146], ['Landing burn',364], ['Tower catch',468], ['SECO',480],
+  ['Liftoff',0], ['Max Q',60], ['MECO',126], ['Stage sep',129],
+  ['Boostback',135], ['Landing burn',366], ['Tower catch',392], ['SECO',466],
   ['Starship landing burn',0], ['Starship catch',0],
 ] as const
 
