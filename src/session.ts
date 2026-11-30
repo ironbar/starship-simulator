@@ -280,9 +280,10 @@ function entryDragArea(height:number,speed:number,q:number,massKg:number,ocean=f
     const fraction=clamp((height-from)/(to-from),0,1)
     return fraction*fraction*(3-2*fraction)
   }
-  // The high-altitude fit accounts for drag the single-scale-height
-  // atmosphere misses. Fade it into the existing lower-atmosphere trim.
-  const upperEntry=1250*ramp(70000,90000)*(1-ramp(111000,147000))
+  // Effective drag fit for the opening of Indian Ocean entry. Shape it by
+  // airspeed and altitude so it fades before the lower-atmosphere trim.
+  const earlyEntryDrag=3200*Math.exp(-(((speed-7030)/320)**2))
+  const upperEntry=(2500+earlyEntryDrag)*ramp(70000,90000)*(1-ramp(111000,147000))
   const broadside=ocean
     ?64+800*(1-ramp(102000,142000))+136*(1-ramp(12000,30000))+upperEntry
     :64+266*(1-ramp(78000,110000))+670*(1-ramp(12000,30000))
@@ -300,7 +301,11 @@ function entryDragArea(height:number,speed:number,q:number,massKg:number,ocean=f
 
 function entryLift(up:Vector,flow:Vector,speed:number,drag:number,ocean=false){
   const authority=clamp((speed-950)/2100,0,1)
-  const liftToDrag=ocean ? .25+.14*clamp((6800-speed)/1500,0,1) : .28
+  // Use more lift at the start of entry, then blend it out as speed falls
+  // so the trajectory can descend into the thicker atmosphere.
+  const hypersonic=clamp((speed-6250)/1050,0,1)
+  const earlyLift=.28*hypersonic*hypersonic*(3-2*hypersonic)
+  const liftToDrag=ocean ? .25+.14*clamp((6800-speed)/1500,0,1)+earlyLift : .28
   return scale(unit(tangent(up,flow)),drag*liftToDrag*authority)
 }
 
@@ -628,7 +633,7 @@ function planIndianOceanFlight(ship:Craft,epoch:number){
   // The preset's reference impulse was fitted to a continuous burn and a
   // low coast arc. Rotate it with Earth so repeat launches use the same track.
   const referenceEpoch=360.41666666659
-  const referenceImpulse:Vector=[3757.5472518064867,-745.7095787560995,-580.4613870843464]
+  const referenceImpulse:Vector=[3758.7046547019427,-744.730650186989,-568.7667061684026]
   const rotation=body.rotation*(epoch-referenceEpoch)
   const cos=Math.cos(rotation),sin=Math.sin(rotation)
   const [x,y,z]=referenceImpulse
