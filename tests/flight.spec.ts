@@ -16,6 +16,14 @@ test('a static subpath build flies, pauses and resets a mission', async ({ page 
   await expect(page.locator('.render-error')).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
 
+  const targetOrbit = page.getByRole('combobox', { name: 'Target orbit' })
+  await targetOrbit.selectOption('earth-route')
+  const destination = page.getByRole('combobox', { name: 'Earth destination' })
+  await destination.selectOption('Indian Ocean')
+  await expect(destination).toHaveValue('Indian Ocean')
+  await targetOrbit.selectOption('200')
+  await expect(destination).toHaveCount(0)
+
   const marker = page.locator('[data-event="Liftoff"]')
   const initialMarker = await marker.getAttribute('style')
   await expect(page.getByRole('button', { name: 'Autopilot', exact: true })).toHaveAttribute('aria-pressed','true')

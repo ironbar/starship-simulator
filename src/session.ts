@@ -15,7 +15,7 @@ export type LandingTrackPoint = EarthCoordinates & {at:number; altitude:number}
 export type Craft = State & {
   id:number; kind:'stack'|'booster'|'ship'; primary:string; phase:string; name:string
   burn?:Burn; goal?:Goal; landingTrack?:readonly LandingTrackPoint[]; thrustDirection?:Vector; reef?:number; latitude?:number; longitude?:number
-  recovery?:'return'|'approach'; boostStart?:number; landingStart?:number; landingCenter?:boolean; aeroDeflection?:number; catchTower?:'ship'|'booster'; boostTaper?:number; orbitNormal?:Vector; padEpoch?:number; launchReference?:number; dockOffset?:number; targetId?:number
+  recovery?:'return'|'approach'; boostStart?:number; landingStart?:number; landingCenter?:boolean; aeroDeflection?:number; catchTower?:'ship'|'booster'; caughtAt?:number; boostTaper?:number; orbitNormal?:Vector; padEpoch?:number; launchReference?:number; dockOffset?:number; targetId?:number
 }
 export type Session = {
   clock:number; ships:Craft[]; chosen:number; serial:number
@@ -34,6 +34,7 @@ export const landingSites = {
   Starbase: [25.997,-97.156],
   Pamplona: [42.818,-1.645],
   'Cape Canaveral': [28.56,-80.57],
+  'Indian Ocean': [-18,109],
   'Apollo 11 site': [.674,23.473],
   'Jezero Crater': [18.38,77.58],
 } as const
@@ -42,6 +43,7 @@ export const landingSites = {
 export const earthRouteInclination: Record<Exclude<EarthDestination,'Coordinates'>, number> = {
   Pamplona: 65,
   'Cape Canaveral': 42,
+  'Indian Ocean': 26,
 }
 export function earthRouteTarget(config:Config){
   const destination=config.earthDestination
@@ -870,7 +872,8 @@ function fly(session:Session,craft:Craft,dt:number) {
   if(craft.kind==='ship'&&destination&&!craft.goal&&craft.config.mode==='Autopilot'){
     const custom=destination==='Coordinates'
     const firstCheck=destination==='Pamplona'?230:190
-    const routeChecks=custom?[105,155,190,220,245,270,295,315,330]:[firstCheck,firstCheck+15,firstCheck+30]
+    const routeChecks=destination==='Indian Ocean'?[220,245,270,295,315,330]:
+      custom?[105,155,190,220,245,270,295,315,330]:[firstCheck,firstCheck+15,firstCheck+30]
     const attempt=routeChecks.find(at=>elapsedSinceRelease>=at&&elapsedSinceRelease-dt<at)
     if(attempt!==undefined){
       const target=earthRouteTarget(craft.config)
@@ -1043,12 +1046,14 @@ function fly(session:Session,craft:Craft,dt:number) {
     norm(tangent(minus(craft.position,point),unit(point)))<1.8 && f.vertical<=.3 && landingSafe(craft,body,catchEnvelope)) {
     if(craft.events)craft.events[recovering?'Tower catch':'Starship catch']=craft.flightTime
     craft.catchTower=recovering?'booster':'ship'
+    craft.caughtAt=session.clock
     lock(craft,point,body,'caught','Tower catch',shipCatch?.latitude??25.997,shipCatch?.longitude??-97.156)
     session.message=recovering?'Super Heavy caught. The launch pad is available.':'Starship caught at the recovery tower.'
   } else if(norm(craft.position)<=contactRadius) {
     const radial=scale(unit(craft.position),contactRadius)
     if(goal?.type==='land' && !goal.tower && point && norm(minus(radial,point))<landingEnvelope.range&&landingSafe(craft,body,landingEnvelope)){
-      lock(craft,radial,body,'landed','Landed at '+goal.site,goal.latitude,goal.longitude)
+      const phase=goal.site==='Indian Ocean'?'Indian Ocean splashdown':'Landed at '+goal.site
+      lock(craft,radial,body,'landed',phase,goal.latitude,goal.longitude)
       session.message=craft.phase
     } else {
       craft.position=radial;craft.status='impact';craft.phase='Surface impact';craft.burn=undefined;craft.goal=undefined

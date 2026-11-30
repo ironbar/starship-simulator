@@ -30,7 +30,7 @@ export function createAudio() {
       volume.gain.setTargetAtTime(gain,now,.08)
       engine.gain.setTargetAtTime(roar,now,.10)
       filter.frequency.setTargetAtTime(80+250*craft.throttle+Math.min(170,craft.q/200),now,.14)
-      if(!paused&&phase!==undefined&&phase!==craft.phase && (['Ship ascent','Tower catch','Landing burn','Surface impact'].includes(craft.phase)||craft.phase.startsWith('Landed at'))){
+      if(!paused&&phase!==undefined&&phase!==craft.phase && (['Ship ascent','Tower catch','Landing burn','Surface impact','Indian Ocean splashdown'].includes(craft.phase)||craft.phase.startsWith('Landed at'))){
         const osc=audio.createOscillator(), pulse=audio.createGain()
         osc.frequency.setValueAtTime(62,now);osc.frequency.exponentialRampToValueAtTime(24,now+.35)
         pulse.gain.setValueAtTime(.12,now);pulse.gain.exponentialRampToValueAtTime(.001,now+.39)

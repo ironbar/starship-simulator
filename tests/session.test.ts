@@ -99,6 +99,8 @@ test('nominal mission hot stages, catches Super Heavy, and inserts Starship with
     }
   }
   assert.equal(booster.status,'caught')
+  assert.equal(booster.engineCount,0)
+  assert.ok(booster.caughtAt!==undefined&&booster.caughtAt<=session.clock)
   assert.ok(booster.flightTime>=375&&booster.flightTime<=425,'catch must occur near the nominal window')
   assert.equal(ship.status,'orbit')
   assert.ok(boostbackIgnition!==undefined&&landingIgnition!==undefined)
@@ -237,6 +239,22 @@ for(const [site,deadline] of [['Pamplona',2400],['Cape Canaveral',1600]] as cons
     assert.equal(session.ships.find(craft=>craft.kind==='booster')?.status,'caught')
   })
 }
+
+test('Indian Ocean preset splashes down on a direct trajectory',()=>{
+  const config=configureEarthRoute({mode:'Autopilot',target:200,earthDestination:'Indian Ocean'})
+  assert.ok(config)
+  const session=newSession(config)
+  const ship=selected(session)
+  start(ship)
+  assert.ok(until(session,5100,()=>{
+    assert.notEqual(ship.status,'orbit',session.message)
+    assert.notEqual(ship.status,'impact')
+    return ship.status==='landed'
+  }),session.message)
+  assert.equal(ship.phase,'Indian Ocean splashdown')
+  assert.deepEqual([ship.latitude,ship.longitude],landingSites['Indian Ocean'])
+  assert.equal(session.ships.find(craft=>craft.kind==='booster')?.status,'caught')
+})
 
 for(const [latitude,longitude] of [[51.51,-.12],[-12.04,-77.03],[34.052,-118.24]]){
   test('Custom Earth route lands at '+latitude+', '+longitude,()=>{

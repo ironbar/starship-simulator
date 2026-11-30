@@ -32,9 +32,15 @@ import { cameras, createScene, qualityLevels, type CameraView, type Quality, typ
 import './style.css'
 
 const modes: Mode[] = ['Assisted', 'Autopilot', 'Manual']
-function broadcastTarget(flight:Craft, companion:Craft|undefined, camera:CameraView) {
+const boosterCatchHoldSeconds=6
+function holdingBoosterCatch(booster:Craft|undefined,clock:number){
+  if(booster?.kind!=='booster'||booster.status!=='caught'||booster.caughtAt===undefined)return false
+  const sinceCatch=clock-booster.caughtAt
+  return sinceCatch>=0&&sinceCatch<boosterCatchHoldSeconds
+}
+function broadcastTarget(flight:Craft,companion:Craft|undefined,camera:CameraView,clock:number){
   if(camera!=='Broadcast'||companion?.kind!=='booster')return flight
-  if(companion.phase==='Landing burn'||companion.phase==='Tower catch'&&companion.status!=='caught')return companion
+  if(companion.phase==='Landing burn'||holdingBoosterCatch(companion,clock))return companion
   return flight
 }
 
@@ -347,7 +353,9 @@ function FlightDeck() {
           flight.command.throttle = clamp(flight.command.throttle + delta * dt * .4, 0, 1)
           setThrottle(flight.command.throttle)
         }
-        accumulator=advanceFrame(sim,accumulator+dt,options.rate,()=>{
+        const recovery=flight.kind==='booster'?flight:sim.ships.find(craft=>craft.id===flight.related)
+        const hold=options.view==='flight'&&options.camera==='Broadcast'&&holdingBoosterCatch(recovery,sim.clock)
+        accumulator=advanceFrame(sim,accumulator+dt,hold?1:options.rate,()=>{
           if(sim.ships.some(ship=>ship.status!=='ready'))recording.current.capture(sim)
         })
       }
@@ -356,7 +364,7 @@ function FlightDeck() {
       if (options.view==='flight' && (!renderer.current?.software || now - lastRender >= 33)) {
         const renderDt = Math.min(.1, (now - (lastRender || now)) / 1000)
         const companion=presentation.ships.find(v=>v.id===(flight.dockedTo??flight.related))
-        const director=broadcastTarget(flight,companion,options.camera)
+        const director=broadcastTarget(flight,companion,options.camera,presentation.clock)
         const trajectory=options.showTrajectory&&trajectoryElement.current?
           {element:trajectoryElement.current,craft:flight,clock:presentation.clock}:undefined
         renderer.current?.draw(director, options.camera, options.quality, (review?!review.playing:options.paused) ? 0 : renderDt, options.hud !== 'full', director===flight?companion:flight,trajectory)
@@ -431,7 +439,6 @@ function FlightDeck() {
   const counting = snap.status === 'countdown'
   const ignition = snap.status === 'ignition'
   const launched = ['flight', 'cutoff', 'impact','orbit','caught','landed'].includes(snap.status)
-  const effectiveRate = Math.min(rate,maxRate(sim))
   const towerInRange=snap.primary==='Earth'&&Math.hypot(...snap.position.map((v,i)=>v-siteFrame(snap.elapsed).pad[i]))<9500
   const terrainPosition=coordinates(snap.position,bodyFor(snap).rotation,snap.elapsed)
   const landscape=snap.primary==='Earth'&&regionAt(terrainPosition.latitude,terrainPosition.longitude,1.4)?.name
@@ -441,8 +448,9 @@ function FlightDeck() {
   const reviewLaunch=reviewCraft.kind==='booster'?(reviewCraft.related??reviewCraft.id):reviewCraft.id
   const presented=replaySession()
   const mate=presented.ships.find(v=>v.id===snap.related)
-  const broadcastCraft=broadcastTarget(snap,mate,camera)
+  const broadcastCraft=broadcastTarget(snap,mate,camera,presented.clock)
   const booster=snap.kind==='ship'?(mate?.kind==='booster'?mate:undefined):snap
+  const effectiveRate=view==='flight'&&camera==='Broadcast'&&holdingBoosterCatch(booster,presented.clock)?1:Math.min(rate,maxRate(sim))
   const upper=snap.kind==='ship'?snap:mate?.kind==='ship'?mate:undefined
   const boosterEngines=booster?.activeEngines??Array.from({length:booster?.engineCount??0},(_,i)=>i)
   const ignitionThrottle=hotStageShipThrottle(snap)
@@ -584,7 +592,7 @@ function FlightDeck() {
         {view==='flight'&&visibleHud&&camera==='Broadcast'&&hasOrbit&&snap.primary==='Earth'&&broadcastCraft.id===snap.id&&<CoastLocator {...terrainPosition}/>}
         {visibleHud && view==='flight'&&camera==='Tower'&&!towerInRange&&<div className="tower-offline">Tower camera outside local scene</div>}
         {visibleHud && view==='flight' && <div className="scene-bottom">
-          <div className="source"><Radio size={15}/><span>{camera.toUpperCase()}<i/>{(broadcastCraft.id!==snap.id?(broadcastCraft.name+' · '+broadcastCraft.phase):cameraHelp[camera]).toUpperCase()}{landscape&&metrics.altitude>550&&<em>NASA EARTHDATA · MAPZEN TERRAIN</em>}</span></div>
+          <div className="source"><Radio size={15}/><span>{camera.toUpperCase()}<i/>{(broadcastCraft.id!==snap.id?(broadcastCraft.name+' · '+broadcastCraft.phase+(broadcastCraft.status==='caught'&&broadcastCraft.engineCount===0?' · ENGINES OFF':'')):cameraHelp[camera]).toUpperCase()}{landscape&&metrics.altitude>550&&<em>NASA EARTHDATA · MAPZEN TERRAIN</em>}</span></div>
           <div className="view-tools">
             <div className="camera-picker">
               <button className="camera-button" aria-expanded={cameraMenu} onClick={()=>setCameraMenu(v=>!v)}><Video size={16}/><span>{camera}</span><span className="chevron"/></button>
