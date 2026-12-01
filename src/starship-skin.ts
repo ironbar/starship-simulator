@@ -10,23 +10,6 @@ function hullRadius(y:number){
   return radius*Math.cos(t*Math.PI/2)**.71
 }
 
-const steel=new T.MeshStandardMaterial({color:0xc2c5c6,metalness:.78,roughness:.36})
-steel.onBeforeCompile=shader=>{
-  shader.vertexShader='varying vec3 skinPoint;\n'+shader.vertexShader.replace(
-    '#include <begin_vertex>','#include <begin_vertex>\nskinPoint=position;')
-  shader.fragmentShader='varying vec3 skinPoint;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
-    #include <color_fragment>
-    float y=skinPoint.y;
-    float seam=abs(fract(y/1.82+.5)-.5);
-    float seamWidth=max(fwidth(y/1.82),.009);
-    float weld=(1.-smoothstep(.007,.007+seamWidth,seam))*(1.-smoothstep(.045,.15,seamWidth));
-    float azimuth=atan(skinPoint.z,skinPoint.x);
-    float brushing=sin(azimuth*135.+sin(azimuth*71.)*2.);
-    brushing*=1.-smoothstep(.4,2.,fwidth(azimuth)*135.);
-    diffuseColor.rgb*=1.-weld*.13+brushing*.023;
-  `)
-}
-steel.customProgramCacheKey=()=>'starship-steel-skin'
 const glass=new T.MeshStandardMaterial({color:0x142230,metalness:.26,roughness:.22})
 let ceramic:T.MeshStandardMaterial|undefined
 
@@ -67,7 +50,7 @@ function ceramicSkin(){
 }
 
 /** Two surfaces share exactly the same profile and meet at their edge. */
-export function createStarshipSkin(software:boolean){
+export function createStarshipSkin(software:boolean,steel:T.MeshStandardMaterial){
   const shell=new T.Group()
   const points=[new T.Vector2(4.34,0),new T.Vector2(radius,.58)]
   for(let y=2;y<shoulder;y+=2)points.push(new T.Vector2(radius,y))
@@ -78,14 +61,20 @@ export function createStarshipSkin(software:boolean){
   }
   const segments=software?28:96
   // The windward side faces -X. Both halves have matched edge vertices and normals.
-  for(const [start,material] of [[0,steel],[Math.PI,ceramicSkin()]] as const){
-    const skin=new T.LatheGeometry(points,segments,start,Math.PI)
+  const steelSkin=new T.Mesh(new T.LatheGeometry(points,segments,0,Math.PI),steel)
+  const heatShield=new T.Mesh(new T.LatheGeometry(points,segments,Math.PI,Math.PI),ceramicSkin())
+  for(const part of [steelSkin,heatShield]){
+    const skin=part.geometry
     const uv=skin.getAttribute('uv')
     const position=skin.getAttribute('position')
     for(let i=0;i<uv.count;i++){
-      uv.setY(i,position.getY(i)/vehicle.ship.height)
+      const height=position.getY(i)/vehicle.ship.height
+      if(part===steelSkin){
+        // Use the range covering the main tank finish in the booster material atlas.
+        uv.setXY(i,.375+.25*uv.getX(i),.25+.5*height)
+      }else uv.setY(i,height)
     }
-    shell.add(new T.Mesh(skin,material))
+    shell.add(part)
   }
   // Small glazed windows follow the curve of the nose with clearance from the shell.
   for(const offset of [-.21,0,.21]){
@@ -93,5 +82,5 @@ export function createStarshipSkin(software:boolean){
     const panel=new T.LatheGeometry(outline,8,Math.PI/2+offset-.064,.128)
     shell.add(new T.Mesh(panel,glass))
   }
-  return shell
+  return {shell,steelSkin}
 }

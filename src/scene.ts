@@ -424,12 +424,12 @@ function makeVehicle(software: boolean, kind:Craft['kind'], inspection=false) {
   const { booster, ship } = vehicle
   const shipHeight = kind==='stack' ? booster.height : 0
   const lunarShip=kind==='booster'?undefined:makeLunarShip(software)
-  if(lunarShip){
+  const skin=kind==='booster'?undefined:createStarshipSkin(software,steel)
+  if(lunarShip&&skin){
     lunarShip.hull.position.y=shipHeight
     stack.add(standardShip,lunarShip.hull)
-    const skin=createStarshipSkin(software)
-    skin.position.y=shipHeight
-    standardShip.add(skin)
+    skin.shell.position.y=shipHeight
+    standardShip.add(skin.shell)
   }
   if(kind!=='ship') {
   cylinder(body, steel, 0, booster.height / 2, 0, 4.5, booster.height - 1.6, 64)
@@ -517,7 +517,7 @@ function makeVehicle(software: boolean, kind:Craft['kind'], inspection=false) {
   const light = new T.PointLight(0xff9868, 0, 140, 1.65)
   light.position.y = -5
   stack.add(light)
-  return { stack, body, plumes, light, emitters, shipEmitters, surfaces, standardShip, shipPanels, lunarShip }
+  return { stack, body, plumes, light, emitters, shipEmitters, surfaces, standardShip, shipPanels, lunarShip, steelSkin:skin?.steelSkin }
 }
 
 function removeRepeatedHullFaces(mesh:T.Mesh){
@@ -581,8 +581,12 @@ function loadDetailedVehicles(software:boolean,stages:[Craft['kind'],ReturnType<
       if(material.map)material.map.anisotropy=4
       object.castShadow=true
     })
+    const boosterSteel=booster.children.find((part):part is T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>=>
+      part instanceof T.Mesh&&part.material instanceof T.MeshStandardMaterial&&part.material.name.endsWith('Cryo_Section1'),
+    )?.material
     const loadStage=(stage:ReturnType<typeof makeVehicle>,kind:Craft['kind'])=>{
       stage.surfaces.length=0
+      if(stage.steelSkin&&boosterSteel)stage.steelSkin.material=boosterSteel
       if(kind!=='ship'){
         const copy=booster.clone(true)
         stage.surfaces.push(...rigImportedSurfaces(copy,'booster'))
