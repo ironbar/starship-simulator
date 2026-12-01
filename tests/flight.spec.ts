@@ -141,3 +141,25 @@ test('coasting broadcast shows Earth position and the flight profile plots the r
   await ship.click()
   await expect(ship).toHaveAttribute('aria-pressed','false')
 })
+
+test('vehicle inspection switches models and returns to the flight deck',async({page})=>{
+  await page.goto('./')
+  await page.getByRole('button',{name:'Vehicles',exact:true}).click()
+  const gallery=page.getByRole('region',{name:'Vehicles'})
+  const canvas=gallery.locator('canvas')
+  await expect(gallery).toBeVisible()
+  await expect(canvas).toHaveAttribute('aria-label','3D model of Starship')
+  await gallery.getByRole('button',{name:'Heat shield',exact:true}).click()
+  await gallery.getByRole('button',{name:'Steel side',exact:true}).click()
+  await gallery.getByRole('button',{name:'Zoom in',exact:true}).click()
+  await gallery.getByRole('button',{name:'Reset model view',exact:true}).click()
+  for(const [name,view] of [['Starship HLS','Nose'],['Super Heavy','Grid fins'],['Full stack','Engines']]){
+    await gallery.getByRole('button',{name:new RegExp('^'+name+' ')}).click()
+    await expect(canvas).toHaveAttribute('aria-label','3D model of '+name)
+    await gallery.getByRole('button',{name:view,exact:true}).click()
+  }
+  await expect(gallery.getByText('The 3D model could not start.')).toHaveCount(0)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(()=>innerWidth))
+  await page.getByRole('button',{name:'Flight Deck',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'Launch Control'})).toBeVisible()
+})

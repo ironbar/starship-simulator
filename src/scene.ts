@@ -7,6 +7,7 @@ import { coordinates } from './geography'
 import { prefetchLandingImagery } from './earth-image'
 import { terrainLayers } from './terrain-layer'
 import { createLunarTerrain } from './lunar-terrain'
+import { createStarshipSkin } from './starship-skin'
 import { engineLayout } from './engines'
 import { enginePlumes, makePlumeMesh, type VehicleExhaust } from './engine-plume'
 import { createTrajectoryRenderer, type TrajectoryOverlay } from './flight-trajectory'
@@ -292,7 +293,7 @@ function makeCondensationSheath() {
   })
   const group=new T.Group()
   for(const profile of profiles){
-    const points=profile.map(([radius,height])=>new T.Vector2(radius*.94,Math.min(height,50)))
+    const points=profile.map(([radius,height])=>new T.Vector2(radius,height))
     const mesh=add(group,new T.LatheGeometry(points,64),material,0,0,0)
     mesh.renderOrder=2
   }
@@ -411,7 +412,7 @@ function poseLunarShip(stage:ReturnType<typeof makeVehicle>,craft:Craft){
   for(const leg of stage.lunarShip.legs)leg.rotation.z=(1-extension)*2.50
 }
 
-function makeVehicle(software: boolean, kind:Craft['kind']) {
+function makeVehicle(software: boolean, kind:Craft['kind'], inspection=false) {
   const stack = new T.Group()
   const body = new T.Group()
   const hardware=new T.Group()
@@ -426,6 +427,9 @@ function makeVehicle(software: boolean, kind:Craft['kind']) {
   if(lunarShip){
     lunarShip.hull.position.y=shipHeight
     stack.add(standardShip,lunarShip.hull)
+    const skin=createStarshipSkin(software)
+    skin.position.y=shipHeight
+    standardShip.add(skin)
   }
   if(kind!=='ship') {
   cylinder(body, steel, 0, booster.height / 2, 0, 4.5, booster.height - 1.6, 64)
@@ -456,27 +460,23 @@ function makeVehicle(software: boolean, kind:Craft['kind']) {
     body.add(grid)
   }
   }
-  const welds = kind==='booster' ? [13,31,47,63] : kind==='ship' ? [1,6,18,26,32] : [13,31,47,63,72,77,89,97,104]
-  for(const height of welds){
-    add(height>=72||kind==='ship'?shipPanels:body,new T.CylinderGeometry(4.522,4.522,height===72?.11:.036,software?24:44,1,true),rim,0,height,0)
+  if(kind!=='ship')for(const height of [13,31,47,63]){
+    add(body,new T.CylinderGeometry(4.522,4.522,.036,software?24:44,1,true),rim,0,height,0)
   }
-  if(kind==='ship')cylinder(hardware,shield,0,.17,0,4.27,.29,48)
-  if(kind!=='booster')for(const side of [-1,1])box(hardware,rim,0,shipHeight+shipCatchPinHeight,side*4.56,1.05,.40,1.28)
-  for(const engine of engineLayout[kind==='ship'?'ship':'booster']){
-    const nozzle = new T.CylinderGeometry(engine.bell*.54,engine.bell,1.05,software?7:13,1,true)
-    add(hardware,nozzle,rim,engine.x,.29,engine.z)
+  const addEngineBay=(stage:'ship'|'booster',height:number)=>{
+    if(stage==='ship')cylinder(hardware,shield,0,height+.83,0,4.32,.16,48)
+    for(const engine of engineLayout[stage]){
+      const r=engine.bell
+      const profile=[
+        [r,-.24],[r*.54,.81],[r*.44,.81],[r*.90,-.24],[r,-.24],
+      ].map(([radius,y])=>new T.Vector2(radius,y))
+      add(hardware,new T.LatheGeometry(profile,software?9:20),rim,engine.x,height,engine.z)
+    }
   }
+  if(kind!=='ship')addEngineBay('booster',0)
   if(kind!=='booster'){
-  const shoulder = shipHeight + ship.height - 16.2
-  const points = [new T.Vector2(4.51, shipHeight-.07), new T.Vector2(4.51, shoulder)]
-  for (let i=1;i<=20;i++) {
-    const s=i/20
-    points.push(new T.Vector2(4.51 * Math.cos(s*Math.PI/2)**.83, shoulder+s*16.2))
-  }
-  const shieldStart = -Math.PI * .39
-  const shieldArc = Math.PI * .85
-  add(shipPanels, new T.LatheGeometry(points, software ? 22 : 38, shieldStart + shieldArc, Math.PI * 2 - shieldArc), steel, 0, 0, 0)
-  add(shipPanels, new T.LatheGeometry(points, software ? 17 : 28, shieldStart, shieldArc), shield, 0, 0, 0)
+  addEngineBay('ship',shipHeight)
+  for(const side of [-1,1])box(hardware,rim,0,shipHeight+shipCatchPinHeight,side*4.56,1.05,.40,1.28)
   for (const side of [-1,1]) {
     const makeFlap = (y: number, span: number, height: number, sweep: number) => {
       const outline = new T.Shape()
@@ -505,13 +505,14 @@ function makeVehicle(software: boolean, kind:Craft['kind']) {
     const face=add(emitter,new T.CircleGeometry(engine.bell*.76,software?8:16),firingCore,0,-.28,0)
     face.rotation.x=Math.PI/2
     add(emitter,new T.CylinderGeometry(engine.bell*.55,engine.bell*.24,engine.bell*1.25,software?6:10,1,true),firingCore,0,-engine.bell*.79,0)
+    emitter.visible=false
     glow.add(emitter)
     return emitter
   })
   const emitters=makeEmitters(kind==='ship'?'ship':'booster',0)
   const shipEmitters=kind==='stack'?makeEmitters('ship',shipHeight):[]
   stack.add(glow)
-  const plumes=software?undefined:makePlumeMesh()
+  const plumes=software||inspection?undefined:makePlumeMesh()
   if(plumes)stack.add(plumes.mesh)
   const light = new T.PointLight(0xff9868, 0, 140, 1.65)
   light.position.y = -5
@@ -536,23 +537,6 @@ function removeRepeatedHullFaces(mesh:T.Mesh){
   if(kept.length!==indices.count)mesh.geometry.setIndex(kept)
 }
 
-// Continuous opaque liner underneath the imported steel panels and tile mesh.
-// Build it from the measured profile so a panel seam cannot reveal the sky.
-function shipHullLiner(software:boolean){
-  const profile=[
-    [.0,.08],[4.27,.08],[4.33,1],[4.32,33],[4.29,36],[4.02,38],
-    [3.78,40],[3.22,42],[2.76,44],[2.08,46],[1.35,48],[.44,50],[0,50.24],
-  ].map(([radius,height])=>new T.Vector2(radius,height))
-  const liner=new T.Group()
-  const material=new T.MeshStandardMaterial({color:0x5a636d,metalness:.42,roughness:.59})
-  const tileBack=new T.MeshStandardMaterial({color:0x25272a,metalness:.05,roughness:.82})
-  const segments=software?36:80
-  const split=-Math.PI*.98
-  add(liner,new T.LatheGeometry(profile,segments,split,Math.PI),tileBack,0,0,0)
-  add(liner,new T.LatheGeometry(profile,segments,split+Math.PI,Math.PI),material,0,0,0)
-  return liner
-}
-
 function disposeModel(model:T.Object3D) {
   const materials=new Set<T.MeshStandardMaterial>()
   model.traverse(object=>{
@@ -564,6 +548,177 @@ function disposeModel(model:T.Object3D) {
   for(const material of materials){
     material.map?.dispose();material.roughnessMap?.dispose();material.metalnessMap?.dispose()
     material.dispose()
+  }
+}
+
+const shipFlapParts=[21,22,23,25,26,27,28,32,33,34,36,37,38]
+
+function loadDetailedVehicles(software:boolean,stages:[Craft['kind'],ReturnType<typeof makeVehicle>][],onReady:()=>void){
+  let disposed=false
+  let detailedAsset:T.Group|undefined
+  const modelUrl=software?new URL('./assets/starship-hulls-compat.glb',import.meta.url).href:
+    new URL('./assets/starship-hulls.glb',import.meta.url).href
+  new GLTFLoader().load(modelUrl,asset=>{
+    if(disposed){disposeModel(asset.scene);return}
+    const ship=asset.scene.getObjectByName('Ship')??asset.scene.getObjectByName('Ship001')
+    const booster=asset.scene.getObjectByName('Booster')??asset.scene.getObjectByName('Booster001')
+    if(!ship||!booster){disposeModel(asset.scene);return}
+    detailedAsset=asset.scene
+    asset.scene.traverse(object=>{
+      if(!(object instanceof T.Mesh)||!(object.material instanceof T.MeshStandardMaterial))return
+      removeRepeatedHullFaces(object)
+      const material=object.material
+      if(material.name.includes('Cryo')){
+        material.roughness=Math.min(.42,material.roughness)
+        material.metalness=.86
+        material.envMapIntensity=1.23
+      }
+      if(material.name.includes('Heatshield_Tiles')){
+        material.metalness=.06
+        material.roughness=.85
+        material.color.multiplyScalar(.66)
+      }
+      if(material.map)material.map.anisotropy=4
+      object.castShadow=true
+    })
+    const loadStage=(stage:ReturnType<typeof makeVehicle>,kind:Craft['kind'])=>{
+      stage.surfaces.length=0
+      if(kind!=='ship'){
+        const copy=booster.clone(true)
+        stage.surfaces.push(...rigImportedSurfaces(copy,'booster'))
+        stage.stack.add(copy)
+      }
+      if(kind!=='booster'){
+        const copy=ship.clone(false)
+        // The procedural shell owns the exterior. Keep only the rigged flap assemblies.
+        for(const child of ship.children){
+          if(shipFlapParts.some(n=>child.userData.name?.startsWith('Object_'+n+'.')))copy.add(child.clone(true))
+        }
+        if(kind==='stack')copy.position.y+=vehicle.booster.height
+        stage.surfaces.push(...rigImportedSurfaces(copy,'ship'))
+        stage.standardShip.add(copy)
+      }
+      stage.body.visible=false
+      stage.shipPanels.visible=false
+    }
+    for(const [kind,stage] of stages)loadStage(stage,kind)
+    onReady()
+  })
+  return ()=>{
+    disposed=true
+    if(detailedAsset)disposeModel(detailedAsset)
+  }
+}
+
+function vehicleEnvironment(renderer:T.WebGLRenderer,scene:T.Scene){
+  const pmrem=new T.PMREMGenerator(renderer)
+  const room=new RoomEnvironment()
+  const environment=pmrem.fromScene(room,.03)
+  scene.environment=environment.texture
+  room.dispose()
+  pmrem.dispose()
+  return environment
+}
+
+export type InspectionVehicle='ship'|'lunar'|'booster'|'stack'
+export type InspectionView='overview'|'shield'|'steel'|'nose'|'engines'
+
+export function createVehicleViewer(canvas:HTMLCanvasElement){
+  const context=canvas.getContext('webgl2',{antialias:true,alpha:true})
+  const renderer=context?new T.WebGLRenderer({canvas,context,alpha:true}):undefined
+  const fallback=renderer?undefined:createSoftwareRenderer(canvas)
+  const surface=renderer??fallback!
+  const scene=new T.Scene()
+  const camera=new T.PerspectiveCamera(36,1,.1,2200)
+  const stage=makeVehicle(Boolean(fallback),'ship',true)
+  const booster=makeVehicle(Boolean(fallback),'booster',true)
+  const stack=makeVehicle(Boolean(fallback),'stack',true)
+  scene.add(stage.stack,booster.stack,stack.stack)
+  const env=renderer?vehicleEnvironment(renderer,scene):undefined
+  if(renderer){
+    renderer.toneMapping=T.ACESFilmicToneMapping
+    renderer.toneMappingExposure=1.1
+  }
+  scene.environmentIntensity=.83
+  scene.add(new T.HemisphereLight(0xe4eeff,0x737681,1.45))
+  for(const [color,power,x,y,z] of [[0xffeee2,2.15,80,54,10],[0xe0edff,1.7,-90,75,-40],[0xf0f6ff,1.25,12,100,100],[0xe2e8fb,.85,30,-70,38]]){
+    const light=new T.DirectionalLight(color,power)
+    light.position.set(x,y,z)
+    scene.add(light)
+  }
+  const orbit=new T.Spherical(), target=new T.Vector3()
+  let selection:InspectionVehicle='ship',pitch=0,yaw=-1.05,zoom=1,aim=.5,scale=1
+  const dimension=()=>selection==='booster'?vehicle.booster.height:selection==='stack'?vehicle.booster.height+vehicle.ship.height:vehicle.ship.height
+  function draw(){
+    const width=canvas.clientWidth,height=canvas.clientHeight
+    if(!width||!height)return
+    const model=selection==='stack'?stack:selection==='booster'?booster:stage
+    stage.stack.visible=stage===model;booster.stack.visible=booster===model;stack.stack.visible=stack===model
+    stage.standardShip.visible=selection!=='lunar'
+    stage.lunarShip!.hull.visible=selection==='lunar'
+    for(const leg of stage.lunarShip!.legs)leg.rotation.z=0
+    const ratio=Math.min(window.devicePixelRatio||1,fallback?1:1.75)
+    if(canvas.width!==Math.floor(width*ratio)||canvas.height!==Math.floor(height*ratio)){
+      surface.setPixelRatio(ratio)
+      surface.setSize(width,height,false)
+    }
+    camera.aspect=width/height
+    camera.updateProjectionMatrix()
+    const length=dimension()
+    target.set(0,length*aim,0)
+    const fit=Math.max(1,.53/camera.aspect)
+    orbit.set(length*1.95*scale*zoom*fit,Math.PI/2-pitch,yaw)
+    camera.position.setFromSpherical(orbit).add(target)
+    camera.lookAt(target)
+    if(renderer)renderer.render(scene,camera)
+    else fallback?.inspect(camera,model.stack)
+  }
+  function frame(view:InspectionView){
+    zoom=1
+    const upper=selection==='stack'?vehicle.booster.height/dimension():0
+    const midpoint=upper+(1-upper)*.5
+    scale=1
+    aim=.5
+    pitch=.1
+    yaw=-1.05
+    if(view==='shield'||view==='steel'){
+      yaw=view==='shield'?-Math.PI/2:Math.PI/2
+      pitch=.03
+      aim=midpoint
+      scale=1-upper
+    }else if(view==='nose'){
+      aim=upper+(1-upper)*.78
+      pitch=.24
+      scale=(1-upper)*.55
+    }else if(view==='engines'){
+      aim=.045
+      pitch=-1.19
+      yaw=.9
+      scale=selection==='stack'?.30:.45
+    }
+    draw()
+  }
+  const disposeDetailed=loadDetailedVehicles(Boolean(fallback),[['ship',stage],['booster',booster],['stack',stack]],draw)
+  const resize=new ResizeObserver(draw)
+  resize.observe(canvas)
+  frame('overview')
+  return {
+    select(value:InspectionVehicle){selection=value;frame('overview')},
+    frame,
+    orbit(dx:number,dy:number){
+      yaw-=dx*.008
+      pitch=T.MathUtils.clamp(pitch+dy*.008,-1.54,1.54)
+      draw()
+    },
+    zoom(delta:number){zoom=T.MathUtils.clamp(zoom*Math.exp(delta*.0015),.22,2.5);draw()},
+    dispose(){
+      resize.disconnect()
+      disposeDetailed()
+      scene.traverse(object=>{if(object instanceof T.Mesh)object.geometry.dispose()})
+      env?.dispose()
+      renderer?.dispose()
+      renderer?.forceContextLoss()
+    },
   }
 }
 
@@ -590,49 +745,10 @@ export function createScene(canvas: HTMLCanvasElement) {
   }
   const otherStages = {booster:makeVehicle(Boolean(fallback),'booster'),ship:makeVehicle(Boolean(fallback),'ship')}
   let cameraDirty=true
-  let disposed=false
-  let detailedAsset:T.Group|undefined
-  const modelUrl=fallback?new URL('./assets/starship-hulls-compat.glb',import.meta.url).href:
-    new URL('./assets/starship-hulls.glb',import.meta.url).href
-  new GLTFLoader().load(modelUrl,asset=>{
-    if(disposed){disposeModel(asset.scene);return}
-    const ship=asset.scene.getObjectByName('Ship')??asset.scene.getObjectByName('Ship001')
-    const booster=asset.scene.getObjectByName('Booster')??asset.scene.getObjectByName('Booster001')
-    if(!ship||!booster){disposeModel(asset.scene);return}
-    detailedAsset=asset.scene
-    asset.scene.traverse(object=>{
-      if(!(object instanceof T.Mesh)||!(object.material instanceof T.MeshStandardMaterial))return
-      removeRepeatedHullFaces(object)
-      const material=object.material
-      if(material.name.includes('Cryo')){
-        material.roughness=Math.min(.42,material.roughness)
-        material.metalness=.86
-        material.envMapIntensity=1.23
-      }
-      if(material.map)material.map.anisotropy=4
-      object.castShadow=true
-    })
-    ship.add(shipHullLiner(Boolean(fallback)))
-    const loadStage=(stage:ReturnType<typeof makeVehicle>,kind:Craft['kind'])=>{
-      stage.surfaces.length=0
-      if(kind!=='ship'){
-        const copy=booster.clone(true)
-        stage.surfaces.push(...rigImportedSurfaces(copy,'booster'))
-        stage.stack.add(copy)
-      }
-      if(kind!=='booster'){
-        const copy=ship.clone(true)
-        if(kind==='stack')copy.position.y+=vehicle.booster.height
-        stage.surfaces.push(...rigImportedSurfaces(copy,'ship'))
-        stage.standardShip.add(copy)
-      }
-      stage.body.visible=false
-      stage.shipPanels.visible=false
-    }
-    loadStage(fleets.stack,'stack')
-    for(const kind of ['booster','ship'] as const){loadStage(fleets[kind],kind);loadStage(otherStages[kind],kind)}
-    cameraDirty=true
-  })
+  const disposeDetailed=loadDetailedVehicles(Boolean(fallback),[
+    ['stack',fleets.stack],['booster',fleets.booster],['ship',fleets.ship],
+    ['booster',otherStages.booster],['ship',otherStages.ship],
+  ],()=>{cameraDirty=true})
   const lunarTerrain=createLunarTerrain(Boolean(fallback))
   scene.add(lunarTerrain.mesh)
   let lunarPatchKey=''
@@ -640,16 +756,8 @@ export function createScene(canvas: HTMLCanvasElement) {
   scene.add(...terrain.map(t=>t.mesh))
   const planet=createPlanetBackdrop(()=>{cameraDirty=true},renderer?.capabilities.getMaxAnisotropy())
   scene.add(planet.mesh)
-  let environment: T.WebGLRenderTarget | undefined
-  if (renderer) {
-    const pmrem = new T.PMREMGenerator(renderer)
-    const room = new RoomEnvironment()
-    environment = pmrem.fromScene(room, .03)
-    scene.environment = environment.texture
-    scene.environmentIntensity = .80
-    room.dispose()
-    pmrem.dispose()
-  }
+  const environment=renderer?vehicleEnvironment(renderer,scene):undefined
+  scene.environmentIntensity=.80
   scene.add(pad, ...Object.values(fleets).map(v=>v.stack), ...Object.values(otherStages).map(v=>v.stack))
   const sun = new T.DirectionalLight(0xffbf93, 4.15)
   sun.position.copy(sunVector).multiplyScalar(400)
@@ -1286,8 +1394,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     orbit(dx:number,dy:number){theta-=dx*.006;elevation-=dy*.005;cameraDirty=true},
     zoom(delta:number){zoom=T.MathUtils.clamp(zoom*Math.exp(delta*.0012),.48,3.6);cameraDirty=true},
     dispose(){
-      disposed=true
-      if(detailedAsset)disposeModel(detailedAsset)
+      disposeDetailed()
       scene.traverse(object=>{
         if(object instanceof T.InstancedMesh)object.dispose()
         if(object instanceof T.Mesh && object.geometry) object.geometry.dispose()

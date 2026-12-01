@@ -1,11 +1,12 @@
 import {FlightProfile} from './profile'
+import { VehicleGallery } from './vehicle-gallery'
 import {RecoveryFeed,CoastLocator} from './broadcast-feed'
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, AudioLines, CircleHelp, Compass, Crosshair, Droplet,
   Eye, EyeOff, Gauge, Layers3, List, Maximize, Minus, Mountain, Orbit, Pause, Play, Plus,
-  Radio, Rewind, RotateCcw, Settings2, SkipBack, SkipForward, Video, Volume2, VolumeX, X,
+  Radio, Rewind, Rocket, RotateCcw, Settings2, SkipBack, SkipForward, Video, Volume2, VolumeX, X,
 } from 'lucide-react'
 import '@fontsource/inter/latin-400.css'
 import '@fontsource/inter/latin-500.css'
@@ -88,7 +89,7 @@ function FlightDeck() {
   const [tankerTarget,setTankerTarget]=useState(0)
   const [inclination,setInclination]=useState(25.997)
   const [details,setDetails]=useState(false)
-  const [view,setView]=useState<'flight'|'map'|'profile'>('flight')
+  const [view,setView]=useState<'flight'|'map'|'profile'|'vehicles'>('flight')
   const [ground,setGround]=useState<{latitude:number;longitude:number}>()
   const [showFleet,setShowFleet]=useState(false)
   const [message,setMessage]=useState('')
@@ -401,7 +402,7 @@ function FlightDeck() {
 
   useEffect(() => {
     const keyDown = (event: KeyboardEvent) => {
-      if (dialog || (event.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName))) return
+      if (view==='vehicles' || dialog || (event.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName))) return
       const key = event.key.toLowerCase()
       if (key === ' ' && event.target instanceof HTMLButtonElement) return
       if (['w', 'a', 's', 'd', 'q', 'e', 'shift', 'control', ' '].includes(key)) event.preventDefault()
@@ -433,7 +434,7 @@ function FlightDeck() {
       window.removeEventListener('keyup', keyUp)
       window.removeEventListener('blur', blur)
     }
-  }, [dialog,target,boosterMode,role,inclination,camera,paused])
+  }, [view,dialog,target,boosterMode,role,inclination,camera,paused])
   useEffect(() => {
     const element = modal.current
     if (dialog) { keys.current.clear(); if (!element?.open) element?.showModal() }
@@ -489,6 +490,8 @@ function FlightDeck() {
         <button aria-label="Flight Deck" className={view==='flight'&&!dialog ? 'active' : ''} onClick={() => {setDialog(null);setView('flight')}}><Crosshair size={15} /> <span>Flight Deck</span></button>
         <button aria-label="Orbit Map" className={view==='map'&&!dialog?'active':''} onClick={()=>{setView('map');setHud('full')}}><Orbit size={16}/><span>Orbit Map</span></button>
         <button aria-label="Flight Profile" className={view==='profile'&&!dialog?'active':''} onClick={()=>{setDialog(null);setView('profile')}}><Mountain size={15}/><span>Flight Profile</span></button>
+        <button aria-label="Vehicles" aria-current={view==='vehicles'?'page':undefined} className={view==='vehicles'&&!dialog?'active':''}
+          onClick={()=>{keys.current.clear();setDialog(null);setView('vehicles')}}><Rocket size={15}/><span>Vehicles</span></button>
         <button aria-label="Flight Data" className={dialog === 'data' ? 'active' : ''} onClick={() => setDialog('data')}><Activity size={15} /> <span>Flight Data</span></button>
         <button aria-label="Controls" className={dialog === 'help' ? 'active' : ''} onClick={() => setDialog('help')}><CircleHelp size={15} /> <span>Controls</span></button>
       </nav>
@@ -496,6 +499,7 @@ function FlightDeck() {
     </header>
 
     <main className="deck">
+      {view==='vehicles'&&<VehicleGallery/>}
       {view==='profile'&&<FlightProfile history={recording.current.profile} time={clockNow}/>}
       <section className={'stage ' + (view==='map'?'map-stage':'')} aria-label={view==='map'?'Orbital planning view':'Live flight scene'}>
         <canvas ref={canvas} className={'world ' + (view==='map'||camera==='Tower'&&!towerInRange?'world-hidden':'')} aria-label="Interactive 3D view of the launch site and rocket"

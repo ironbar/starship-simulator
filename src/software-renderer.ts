@@ -25,7 +25,7 @@ type Fragment = {
   offsets: [number,number,number]
   z: number
   color: string
-  photo?:HTMLImageElement
+  photo?:CanvasImageSource
   uv?:Face['corners']
   detail?:{image:HTMLImageElement;span:readonly [number,number]}
 }
@@ -54,6 +54,7 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
   const rgb = new T.Color()
   const stacks: Fragment[] = []
   let pixelRatio = 1
+  let inspection=false
 
   function paletteFor(material: T.MeshStandardMaterial) {
     let colors = colorCache.get(material.id)
@@ -143,12 +144,12 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
       }
       stacks.push({
         points:projected,offsets:face.offsets,z:(projected[a+2]+projected[b+2]+projected[c+2])/3,color,
-        photo:mesh.material.userData.photo,uv:face.corners,detail:mesh.material.userData.detailPhoto,
+        photo:mesh.material.userData.photo??(inspection?mesh.material.userData.inspectionPhoto:undefined),uv:face.corners,detail:mesh.material.userData.detailPhoto,
       })
     }
   }
 
-  function drawPhoto(photo:HTMLImageElement,uv:NonNullable<Face['corners']>,x0:number,y0:number,x1:number,y1:number,x2:number,y2:number,opacity=.68) {
+  function drawPhoto(photo:CanvasImageSource,uv:NonNullable<Face['corners']>,x0:number,y0:number,x1:number,y1:number,x2:number,y2:number,opacity=.68) {
     const [u0,v0,u1,v1,u2,v2]=uv
     const du1=u1-u0,du2=u2-u0,dv1=v1-v0,dv2=v2-v0
     const determinant=du1*dv2-du2*dv1
@@ -496,7 +497,47 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
     }
   }
 
+  function drawMeshes(){
+    stacks.sort((a,b)=>b.z-a.z)
+    for(const fragment of stacks) {
+      const [a,b,c]=fragment.offsets
+      const p=fragment.points
+      ctx.fillStyle=ctx.strokeStyle=fragment.color
+      ctx.beginPath()
+      ctx.moveTo(p[a],p[a+1])
+      ctx.lineTo(p[b],p[b+1])
+      ctx.lineTo(p[c],p[c+1])
+      ctx.closePath()
+      ctx.lineWidth=.55
+      ctx.stroke()
+      ctx.fill()
+      if(fragment.photo&&fragment.uv)drawPhoto(fragment.photo,fragment.uv,p[a],p[a+1],p[b],p[b+1],p[c],p[c+1])
+      if(fragment.uv&&fragment.detail){
+        const {image,span}=fragment.detail
+        const cityUV=fragment.uv.map((value,index)=>(value-.5)/span[index%2]+.5) as NonNullable<Face['corners']>
+        const [u0,v0,u1,v1,u2,v2]=cityUV
+        if(Math.max(u0,u1,u2)>0&&Math.min(u0,u1,u2)<1&&Math.max(v0,v1,v2)>0&&Math.min(v0,v1,v2)<1)
+          drawPhoto(image,cityUV,p[a],p[a+1],p[b],p[b+1],p[c],p[c+1],.94)
+      }
+    }
+  }
+
   return {
+    inspect(camera:T.PerspectiveCamera,model:T.Object3D){
+      const {width,height}=canvas
+      camera.updateMatrixWorld()
+      viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+      ctx.fillStyle='#111721'
+      ctx.fillRect(0,0,width,height)
+      stacks.length=0
+      model.updateMatrixWorld(true)
+      inspection=true
+      model.traverseVisible(object=>{
+        if(object instanceof T.Mesh&&object.material instanceof T.MeshStandardMaterial)transform(object,width,height)
+      })
+      drawMeshes()
+      inspection=false
+    },
     backdropChanged() { return imageDirty },
     setPixelRatio(value:number) { pixelRatio = Math.min(value, 1.25) },
     setSize(width:number,height:number) { canvas.width=Math.floor(width*pixelRatio); canvas.height=Math.floor(height*pixelRatio) },
@@ -514,28 +555,7 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
       for(const tile of terrain){tile.updateMatrixWorld(true);transform(tile,width,height)}
       if(pad.visible) pad.traverseVisible(collect)
       for(const {stage} of plumes){stage.updateMatrixWorld(true);stage.traverseVisible(collect)}
-      stacks.sort((a,b)=>b.z-a.z)
-      for(const fragment of stacks) {
-        const [a,b,c]=fragment.offsets
-        const p=fragment.points
-        ctx.fillStyle=ctx.strokeStyle=fragment.color
-        ctx.beginPath()
-        ctx.moveTo(p[a],p[a+1])
-        ctx.lineTo(p[b],p[b+1])
-        ctx.lineTo(p[c],p[c+1])
-        ctx.closePath()
-        ctx.lineWidth=.55
-        ctx.stroke()
-        ctx.fill()
-        if(fragment.photo&&fragment.uv)drawPhoto(fragment.photo,fragment.uv,p[a],p[a+1],p[b],p[b+1],p[c],p[c+1])
-        if(fragment.uv&&fragment.detail){
-          const {image,span}=fragment.detail
-          const cityUV=fragment.uv.map((value,index)=>(value-.5)/span[index%2]+.5) as NonNullable<Face['corners']>
-          const [u0,v0,u1,v1,u2,v2]=cityUV
-          if(Math.max(u0,u1,u2)>0&&Math.min(u0,u1,u2)<1&&Math.max(v0,v1,v2)>0&&Math.min(v0,v1,v2)<1)
-            drawPhoto(image,cityUV,p[a],p[a+1],p[b],p[b+1],p[c],p[c+1],.94)
-        }
-      }
+      drawMeshes()
       for(const {stage,jets,elapsed} of plumes)for(const jet of jets)drawJet(stage,jet,width,height,camera,elapsed)
       drawSprites(smoke,width,height,camera)
     },
