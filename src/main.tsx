@@ -45,7 +45,7 @@ function broadcastTarget(flight:Craft,companion:Craft|undefined,camera:CameraVie
 }
 
 const cameraHelp: Record<CameraView, string> = {
-  Drone: 'Aerial view', Ground: 'Ground tracking', Chase: 'Free chase', Tracking: 'Long-lens tracking', Tower: 'Fixed pad overview', Aft: 'Engine view', Flap: 'Ship-mounted view', 'Grid fin': 'Booster-mounted view', Staging: 'Both stages', Nose: 'Forward view', Sun: 'Solar view', Moon: 'Lunar view', Broadcast: 'Automatic director',
+  Drone: 'Aerial view', Ground: 'Ground tracking', Chase: 'Free chase', Tracking: 'Long-lens tracking', Tower: 'Fixed pad overview', Aft: 'Engine view', Flap: 'Ship-mounted view', 'Grid fin': 'Booster-mounted view', Staging: 'Both stages', Nose: 'Forward view', Sun: 'Solar view', Earth: 'Earth view', Moon: 'Lunar view', Broadcast: 'Automatic director',
 }
 const phaseNames = { ready: 'Awaiting launch', countdown: 'Countdown active', ignition: 'Engine ignition', flight: 'Powered ascent', cutoff: 'Propellant depleted', impact: 'Surface contact', orbit: 'In orbit', caught: 'Tower catch', landed: 'Landed' }
 const format = (value: number, digits = 0) => value.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits })

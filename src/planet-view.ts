@@ -19,6 +19,9 @@ export type PlanetFrame = {
   sun:T.Vector3
   moon:T.Vector3
   moonRadius:number
+  distantEarth:T.Vector3
+  earthBasis:T.Matrix3
+  earthRadius:number
   earth:boolean
   lunarSurface:boolean
   martianSurface:boolean
@@ -114,6 +117,7 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
     uniforms:{
       uEye:{value:new T.Vector3()},uView:{value:new T.Matrix3()},uBasis:{value:new T.Matrix3()},
       uHeight:{value:0},uAspect:{value:1},uTan:{value:.34},uRadius:{value:1},uEarth:{value:1},uAtmos:{value:1},uLunar:{value:0},uMars:{value:0},
+      uDistantEarth:{value:new T.Vector3()},uEarthBasis:{value:new T.Matrix3()},uEarthRadius:{value:0},
       uSun:{value:new T.Vector3()},uMoon:{value:new T.Vector3()},uMoonRadius:{value:0},uSurface:{value:new T.Color()},
       uMap:{value:map('earth').texture},uCloud:{value:map('weather').texture},uLunarMap:{value:map('moon').texture},uBodyMap:surfaceDetail,
       uCloudDetail:{value:map('orbitCloudDetail').texture},uCloudDetailReady:map('orbitCloudDetail').ready,
@@ -127,9 +131,9 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
     vertexShader:'varying vec2 screen; void main(){screen=position.xy;gl_Position=vec4(position.xy, .9999, 1.);}',
     fragmentShader:`
       varying vec2 screen;
-      uniform mat3 uView,uBasis;
-      uniform vec3 uEye,uSurface,uSun,uMoon;
-      uniform float uRadius,uHeight,uEarth,uAtmos,uLunar,uMars,uAspect,uTan,uMoonRadius,uSolarBody;
+      uniform mat3 uView,uBasis,uEarthBasis;
+      uniform vec3 uEye,uSurface,uSun,uMoon,uDistantEarth;
+      uniform float uRadius,uHeight,uEarth,uAtmos,uLunar,uMars,uAspect,uTan,uMoonRadius,uEarthRadius,uSolarBody;
       uniform float uMapReady,uWeatherReady,uLunarReady,uBodyReady,uCloudDetailReady;
       uniform sampler2D uMap,uCloud,uCloudDetail,uLunarMap,uBodyMap;
       ${terrainCoverage.map((_,i)=>`uniform sampler2D tile${i}; uniform vec4 bounds${i}; uniform float feather${i},range${i},ready${i};`).join(String.fromCharCode(10))}
@@ -357,6 +361,21 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
           float sunDisc=smoothstep(solarEdge-width,solarEdge+width,alignment);
           vec3 sunColor=mix(vec3(1.,.49,.17),vec3(1.,.94,.82),smoothstep(.001,.24,beta));
           result+=sunColor*(sunDisc*1.2+pow(plume,1400.)*.15+pow(plume,75.)*.04)*mix(1.,.82,air);
+          if(uEarthRadius>0.&&dot(ray,uDistantEarth)>0.){
+            vec3 perp=cross(ray,cross(ray,uDistantEarth))/sin(uEarthRadius);
+            float disk=dot(perp,perp);
+            if(disk<1.){
+              float depth=sqrt(1.-disk);
+              vec3 normal=normalize(perp-ray*depth);
+              vec2 earthUV=uv(normalize(uEarthBasis*normal));
+              vec3 albedo=mix(vec3(.08,.26,.45),textureLod(uMap,earthUV,2.).rgb,uMapReady);
+              float clouds=textureLod(uCloud,earthUV,2.).r*uWeatherReady;
+              albedo=mix(albedo,vec3(.86,.91,.98),smoothstep(.20,.75,clouds)*.8);
+              float day=smoothstep(-.075,.18,dot(normal,uSun));
+              vec3 color=albedo*(.025+.94*day)+vec3(.20,.45,.82)*day*pow(1.-depth,9.)*.45;
+              result=mix(result,color,(1.-air*.43)*(1.-smoothstep(.985,1.,disk)));
+            }
+          }
           float moonDot=dot(ray,uMoon);
           if(uMoonRadius>0.&&moonDot>cos(uMoonRadius)){
             vec3 east=normalize(cross(uMoon,vec3(0.,1.,.001)));
@@ -401,11 +420,15 @@ export function createPlanetBackdrop(onReady:()=>void, anisotropy=1) {
           tiles.forEach((tile,index)=>useWorldTile(slots[index],tile))
         }
       }
+      if(frame.earthRadius>0&&camera.getWorldDirection(look).dot(frame.distantEarth)>.75){
+        map('earth').load();map('weather').load()
+      }
       if(frame.lunarSurface||frame.moonRadius>0&&camera.getWorldDirection(look).dot(frame.moon)>.75)map('moon').load()
       loadSurface(frame.earth||frame.lunarSurface?undefined:bodyImage(frame.body))
       u.uSolarBody.value=Number(frame.body==='Sun')
       u.uView.value.setFromMatrix4(camera.matrixWorld)
       u.uBasis.value.copy(frame.basis)
+      u.uDistantEarth.value.copy(frame.distantEarth);u.uEarthBasis.value.copy(frame.earthBasis);u.uEarthRadius.value=frame.earthRadius
       u.uSun.value.copy(frame.sun);u.uMoon.value.copy(frame.moon);u.uMoonRadius.value=frame.moonRadius
       u.uRadius.value=frame.radius;u.uEarth.value=Number(frame.earth);u.uAtmos.value=Number(frame.atmosphere);u.uLunar.value=Number(frame.lunarSurface);u.uMars.value=Number(frame.martianSurface)
       u.uAspect.value=camera.aspect;u.uTan.value=Math.tan(T.MathUtils.degToRad(camera.fov*.5))

@@ -6,6 +6,7 @@ import { bodies, ephemeris } from './orbit'
 import { coordinates } from './geography'
 import { prefetchLandingImagery } from './earth-image'
 import { terrainLayers } from './terrain-layer'
+import { createLunarTerrain } from './lunar-terrain'
 import { engineLayout } from './engines'
 import { enginePlumes, makePlumeMesh, type VehicleExhaust } from './engine-plume'
 import { createTrajectoryRenderer, type TrajectoryOverlay } from './flight-trajectory'
@@ -14,9 +15,9 @@ import { createSoftwareRenderer } from './software-renderer'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
-import { dot, cross, hotStageShipThrottle, unit, scale, minus, norm, rad, siteFrame, telemetry, turnTowards, vehicle, type Vector } from './physics'
+import { dot, cross, hotStageShipThrottle, unit, scale, minus, plus, norm, rad, siteFrame, telemetry, turnTowards, vehicle, type Vector } from './physics'
 
-export const cameras = ['Drone', 'Ground', 'Chase', 'Tracking', 'Tower', 'Aft', 'Flap', 'Grid fin', 'Staging', 'Nose', 'Sun', 'Moon', 'Broadcast'] as const
+export const cameras = ['Drone', 'Ground', 'Chase', 'Tracking', 'Tower', 'Aft', 'Flap', 'Grid fin', 'Staging', 'Nose', 'Sun', 'Earth', 'Moon', 'Broadcast'] as const
 export type CameraView = typeof cameras[number]
 export const qualityLevels = ['Low', 'Medium', 'High'] as const
 export type QualityLevel = typeof qualityLevels[number]
@@ -291,7 +292,7 @@ function makeCondensationSheath() {
   })
   const group=new T.Group()
   for(const profile of profiles){
-    const points=profile.map(([radius,height])=>new T.Vector2(radius,height))
+    const points=profile.map(([radius,height])=>new T.Vector2(radius*.94,Math.min(height,50)))
     const mesh=add(group,new T.LatheGeometry(points,64),material,0,0,0)
     mesh.renderOrder=2
   }
@@ -518,6 +519,23 @@ function makeVehicle(software: boolean, kind:Craft['kind']) {
   return { stack, body, plumes, light, emitters, shipEmitters, surfaces, standardShip, shipPanels, lunarShip }
 }
 
+function removeRepeatedHullFaces(mesh:T.Mesh){
+  const indices=mesh.geometry.getIndex()
+  if(!indices)return
+  const p=mesh.geometry.getAttribute('position')
+  const seen=new Set<string>(), kept:number[]=[]
+  for(let i=0;i<indices.count;i+=3){
+    const triangle=[indices.getX(i),indices.getX(i+1),indices.getX(i+2)]
+    const vertices=triangle.map(v=>[p.getX(v),p.getY(v),p.getZ(v)].map(n=>Math.round(n*100000)).join(','))
+    const first=vertices.indexOf([...vertices].sort()[0])
+    const key=[vertices[first],vertices[(first+1)%3],vertices[(first+2)%3]].join('|')
+    if(seen.has(key))continue
+    seen.add(key)
+    kept.push(...triangle)
+  }
+  if(kept.length!==indices.count)mesh.geometry.setIndex(kept)
+}
+
 // Continuous opaque liner underneath the imported steel panels and tile mesh.
 // Build it from the measured profile so a panel seam cannot reveal the sky.
 function shipHullLiner(software:boolean){
@@ -582,9 +600,9 @@ export function createScene(canvas: HTMLCanvasElement) {
     const booster=asset.scene.getObjectByName('Booster')??asset.scene.getObjectByName('Booster001')
     if(!ship||!booster){disposeModel(asset.scene);return}
     detailedAsset=asset.scene
-    ship.add(shipHullLiner(Boolean(fallback)))
     asset.scene.traverse(object=>{
       if(!(object instanceof T.Mesh)||!(object.material instanceof T.MeshStandardMaterial))return
+      removeRepeatedHullFaces(object)
       const material=object.material
       if(material.name.includes('Cryo')){
         material.roughness=Math.min(.42,material.roughness)
@@ -594,6 +612,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       if(material.map)material.map.anisotropy=4
       object.castShadow=true
     })
+    ship.add(shipHullLiner(Boolean(fallback)))
     const loadStage=(stage:ReturnType<typeof makeVehicle>,kind:Craft['kind'])=>{
       stage.surfaces.length=0
       if(kind!=='ship'){
@@ -614,6 +633,9 @@ export function createScene(canvas: HTMLCanvasElement) {
     for(const kind of ['booster','ship'] as const){loadStage(fleets[kind],kind);loadStage(otherStages[kind],kind)}
     cameraDirty=true
   })
+  const lunarTerrain=createLunarTerrain(Boolean(fallback))
+  scene.add(lunarTerrain.mesh)
+  let lunarPatchKey=''
   const terrain=terrainLayers(Boolean(fallback),()=>{cameraDirty=true})
   scene.add(...terrain.map(t=>t.mesh))
   const planet=createPlanetBackdrop(()=>{cameraDirty=true},renderer?.capabilities.getMaxAnisotropy())
@@ -794,6 +816,21 @@ export function createScene(canvas: HTMLCanvasElement) {
     const moonWorld=ephemeris(bodies.Moon,flight.elapsed,flight.orbitNormal).position
     const moonRelative=flight.primary==='Earth'?minus(moonWorld,flight.position):[0,0,0] as Vector
     const moonDistance=norm(moonRelative)
+    const heliocentric=(name:string):Vector=>{
+      const body=bodies[name]
+      const own=ephemeris(body,flight.elapsed,name==='Moon'?flight.orbitNormal:undefined).position
+      return body.parent?plus(own,heliocentric(body.parent)):own
+    }
+    const earthRelative=flight.primary==='Moon'?minus(scale(moonWorld,-1),flight.position):primary.name==='Earth'
+      ?scale(flight.position,-1):minus(minus(heliocentric('Earth'),heliocentric(primary.name)),flight.position)
+    const earthDistance=norm(earthRelative)
+    const earthRotation=bodies.Earth.rotation*flight.elapsed
+    const earthFixed=(axis:Vector)=>new T.Vector3(
+      Math.cos(earthRotation)*axis[0]+Math.sin(earthRotation)*axis[1],
+      -Math.sin(earthRotation)*axis[0]+Math.cos(earthRotation)*axis[1],axis[2],
+    )
+    const ex=earthFixed(frame.east),ey=earthFixed(frame.up),ez=earthFixed(scale(frame.north,-1))
+    const earthBasis=new T.Matrix3().set(ex.x,ey.x,ez.x,ex.y,ey.y,ez.y,ex.z,ey.z,ez.z)
     const destination=flight.goal?.type==='land'?flight.goal:earthRouteTarget(flight.config)
     if(primary.name==='Earth'&&destination){
       const track=flight.goal?.type==='land'?flight.landingTrack??[]:[]
@@ -801,6 +838,8 @@ export function createScene(canvas: HTMLCanvasElement) {
     }
     const backdrop:PlanetFrame={body:primary.name,radius:primary.radius,center:new T.Vector3(0,-norm(flight.position),0),basis,
       sun:sunVector,moon:toLocal(unit(moonRelative)),moonRadius:moonDistance?Math.asin(bodies.Moon.radius/moonDistance):0,
+      distantEarth:toLocal(unit(earthRelative)),earthBasis,
+      earthRadius:primary.name==='Earth'||earthDistance<=bodies.Earth.radius?0:Math.asin(bodies.Earth.radius/earthDistance),
       earth:primary.name==='Earth',lunarSurface:primary.name==='Moon',martianSurface:primary.name==='Mars',atmosphere:!!primary.atmosphere,color:new T.Color(primary.color)}
     const lit=smooth(-.14,.10,sunVector.y)
     const twilight=1-smooth(.02,.38,sunVector.y)
@@ -837,6 +876,23 @@ export function createScene(canvas: HTMLCanvasElement) {
       tile.mesh.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(east,north,south))
     }
     const visibleTerrain=terrain.filter(t=>t.mesh.visible).map(t=>t.mesh)
+    lunarTerrain.mesh.visible=backdrop.lunarSurface&&physicalHeight<14_000
+    if(lunarTerrain.mesh.visible){
+      const lunarGoal=flight.goal?.type==='land'?flight.goal:undefined
+      const latitude=lunarGoal?.latitude??flight.latitude??Math.round(location.latitude*10)/10
+      const longitude=lunarGoal?.longitude??flight.longitude??Math.round(location.longitude*10)/10
+      const reference=pointOnBody(primary,latitude,longitude,flight.elapsed)
+      const normal=unit(reference)
+      const east=unit(cross([0,0,1],normal))
+      const key=latitude+','+longitude
+      if(key!==lunarPatchKey){
+        lunarPatchKey=key
+        lunarTerrain.shape(latitude,longitude,primary.radius)
+      }
+      lunarTerrain.mesh.position.copy(toLocal(minus(reference,flight.position)))
+      lunarTerrain.mesh.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(toLocal(east),toLocal(normal),toLocal(cross(east,normal))))
+      visibleTerrain.push(lunarTerrain.mesh)
+    }
     pad.visible=launchSite
     const booster=flight.kind==='booster'?flight:companion?.kind==='booster'?companion:undefined
     const prep=padSequence(flight)
@@ -1061,7 +1117,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       else if(flight.flightTime<23)view='Drone'
       else view=Math.floor((flight.flightTime-23)/24)%2===0?'Tracking':'Flap'
     }
-    const fov=view==='Tracking'?12:view==='Moon'?7:view==='Sun'?21:39
+    const fov=view==='Tracking'?12:view==='Earth'&&!backdrop.earth?Math.max(3,backdrop.earthRadius*220):view==='Moon'?7:view==='Sun'?21:39
     if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix()}
     const narrow=camera.aspect<1.2
     const horizontalOffset=clean?0:(narrow?-11:-70)
@@ -1094,8 +1150,12 @@ export function createScene(canvas: HTMLCanvasElement) {
     } else if(view==='Aft') {
       gaze.add(new T.Vector3(0,4,0).applyQuaternion(stack.quaternion))
       offset.set(21,-50,23).applyQuaternion(stack.quaternion)
-    } else if(view==='Sun'||view==='Moon'){
-      const direction=view==='Sun'?backdrop.sun:backdrop.moon
+    } else if(view==='Earth'&&backdrop.earth){
+      offset.set(95,145,30)
+      gaze.copy(offset).addScaledVector(UP,-450)
+      offset.sub(gaze)
+    } else if(view==='Sun'||view==='Moon'||view==='Earth'){
+      const direction=view==='Sun'?backdrop.sun:view==='Earth'?backdrop.distantEarth:backdrop.moon
       offset.set(0,bodyHeight*.53,8)
       gaze.copy(offset).addScaledVector(direction,450)
       offset.sub(gaze)
@@ -1142,6 +1202,8 @@ export function createScene(canvas: HTMLCanvasElement) {
     previousView=view;previousId=flight.id
     camera.position.copy(viewAim).add(viewOffset)
     camera.position.y=Math.max(-physicalHeight+2,camera.position.y)
+    const near=T.MathUtils.clamp(viewOffset.length()/180,.5,8)
+    if(camera.near!==near){camera.near=near;camera.updateProjectionMatrix()}
     camera.lookAt(viewAim)
     if(steamVolume?.visible){
       const eye=steamVolume.material.uniforms.eye.value.copy(camera.position).sub(padPosition)
@@ -1242,6 +1304,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       delugeGlow.material.dispose()
       stagingExhaust.forEach(sprite=>sprite.material.dispose())
       for(const tile of terrain)tile.dispose()
+      lunarTerrain.dispose()
 
       environment?.dispose()
       renderer?.dispose()

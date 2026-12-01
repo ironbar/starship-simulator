@@ -6,12 +6,14 @@ import { paintEarth } from './globe'
 import { bodyImage, sceneImage, scenePixels } from './earth-image'
 import { bodyFor, pointOnBody, type Craft, type Session } from './session'
 
+// NASA dimensions in km. Keep the map geometry independent from the physics radius.
+const martianMoonAxes:Record<string,Vector>={Phobos:[.96,.79,.64],Deimos:[.96,.77,.70]}
 const solarBodies = Object.values(bodies).filter(b=>b.parent==='Sun')
 const colors = { ship:'#81dce2', booster:'#f6a07a', stack:'#f3c68c' }
 
 // Cache the projection and lighting for the current camera. Planet rotation
 // only changes the longitude sampled from that projection.
-function projectGlobe(ctx:CanvasRenderingContext2D,dim:number,source:ImageData,body:string,right:Vector,up:Vector,eye:Vector) {
+function projectGlobe(ctx:CanvasRenderingContext2D,dim:number,source:ImageData,body:string,right:Vector,up:Vector,eye:Vector,axes?:Vector) {
   const pixels=ctx.createImageData(dim,dim)
   const row=new Int32Array(dim*dim).fill(-1)
   const longitude=new Float32Array(row.length)
@@ -21,18 +23,32 @@ function projectGlobe(ctx:CanvasRenderingContext2D,dim:number,source:ImageData,b
     const tx=(x+.5)/dim*2-1,ty=1-(y+.5)/dim*2
     const length=tx*tx+ty*ty
     if(length>1)continue
-    const front=Math.sqrt(1-length)
-    const px=tx*right[0]+ty*up[0]+front*eye[0]
-    const py=tx*right[1]+ty*up[1]+front*eye[1]
-    const pz=tx*right[2]+ty*up[2]+front*eye[2]
+    const sphereFront=Math.sqrt(1-length)
+    let px=tx*right[0]+ty*up[0]+sphereFront*eye[0]
+    let py=tx*right[1]+ty*up[1]+sphereFront*eye[1]
+    let pz=tx*right[2]+ty*up[2]+sphereFront*eye[2]
+    let diffuse=.84*sphereFront-.38*tx+.32*ty,edge=1-Math.sqrt(length)
+    if(axes){
+      const warp=1+.040*Math.sin(9*tx+5*ty)+.021*Math.sin(16*ty-3*tx)
+      const origin=plus(scale(right,tx),scale(up,ty))
+      const direction:Vector=[eye[0]/axes[0],eye[1]/axes[1],eye[2]/axes[2]]
+      const offset:Vector=[origin[0]/axes[0],origin[1]/axes[1],origin[2]/axes[2]]
+      const a=dot(direction,direction), b=dot(direction,offset)
+      const d=b*b-a*(dot(offset,offset)-warp*warp)
+      if(d<=0)continue
+      const point=plus(origin,scale(eye,(-b+Math.sqrt(d))/a))
+      const normal=unit([point[0]/axes[0]**2,point[1]/axes[1]**2,point[2]/axes[2]**2])
+      ;[px,py,pz]=unit(point)
+      diffuse=.84*dot(normal,eye)-.38*dot(normal,right)+.32*dot(normal,up)
+      edge=d/a
+    }
     const index=y*dim+x
     longitude[index]=((Math.atan2(py,px)/(2*Math.PI)+1.5)%1)*source.width
     const latitude=.5-Math.asin(clamp(pz,-1,1))/Math.PI
     row[index]=Math.min(source.height-1,Math.floor(latitude*source.height))*source.width
-    const diffuse=Math.max(0,.84*front-.38*tx+.32*ty)
-    light[index]=body==='sun'?1:(body==='moon'?.15:.24)+(body==='moon'?.93:.90)*Math.sqrt(diffuse)
-    haze[index]=(body==='earth'?1:body==='mars'?.25:0)*(1-front)**3
-    pixels.data[index*4+3]=Math.min(255,(1-Math.sqrt(length))*dim*255)
+    light[index]=body==='sun'?1:(body==='moon'?.15:.24)+(body==='moon'?.93:.90)*Math.sqrt(Math.max(0,diffuse))
+    haze[index]=(body==='earth'?1:body==='mars'?.25:0)*(1-sphereFront)**3
+    pixels.data[index*4+3]=Math.min(255,edge*dim*255)
   }
   return {pixels,row,longitude,light,haze}
 }
@@ -145,7 +161,8 @@ export function MissionMap({ session, craft, showTrajectory, toggleTrajectory, o
       texture.addColorStop(0,body.name==='Earth'?'#2c75a9':body.color)
       texture.addColorStop(.54,body.name==='Earth'?'#174a79':body.color+'aa')
       texture.addColorStop(1,'#0a1324')
-      ctx.beginPath();ctx.arc(centerX,centerY,r,0,Math.PI*2);ctx.fillStyle=texture;ctx.fill()
+      const axes=martianMoonAxes[body.name]
+      if(!axes){ctx.beginPath();ctx.arc(centerX,centerY,r,0,Math.PI*2);ctx.fillStyle=texture;ctx.fill()}
       const key=bodyImage(body.name)
       if(key){
         if(!raster.current)raster.current=document.createElement('canvas')
@@ -153,21 +170,25 @@ export function MissionMap({ session, craft, showTrajectory, toggleTrajectory, o
           const fallback=paintEarth()
           globeFallback.current=fallback.getContext('2d')!.getImageData(0,0,fallback.width,fallback.height)
         }
-        const source=scenePixels(key)??(key==='earth'?globeFallback.current:null)
+        const fallback=axes?new ImageData(new Uint8ClampedArray([157,144,131,255]),1,1):null
+        const source=scenePixels(key)??(key==='earth'?globeFallback.current:fallback)
         if(source){
           const target=raster.current,dim=Math.min(1200,Math.max(120,Math.round(r*2*dpr)))
           const angle=Math.round((body.rotation*session.clock%(Math.PI*2))*dim)/dim
-          const projectionKey=[key,source.width,source.height,dim,yaw,pitch].join(':')
+          const projectionKey=[key,source.width,source.height,dim,yaw,pitch,axes?Math.round(angle*18):0].join(':')
           const signature=projectionKey+':'+angle
           if(paintedGlobe.current!==signature){
             paintedGlobe.current=signature
             if(target.width!==dim||target.height!==dim)target.width=target.height=dim
             const pen=target.getContext('2d')!
             if(projection.current?.key!==projectionKey){
-              projection.current={key:projectionKey,data:projectGlobe(pen,dim,source,key,right,up,eye)}
+              const rotation=axes?Math.round(angle*18)/18:0
+              const cos=Math.cos(rotation),sin=Math.sin(rotation)
+              const fixed=([x,y,z]:Vector):Vector=>[cos*x+sin*y,-sin*x+cos*y,z]
+              projection.current={key:projectionKey,data:projectGlobe(pen,dim,source,key,fixed(right),fixed(up),fixed(eye),axes)}
             }
             const {pixels,row,longitude,light,haze}=projection.current.data
-            const shift=((angle/(2*Math.PI)%1+1)%1)*source.width
+            const shift=axes?0:((angle/(2*Math.PI)%1+1)%1)*source.width
             for(let i=0;i<row.length;i++){
               if(row[i]<0)continue
               let x=Math.floor(longitude[i]-shift)
@@ -183,8 +204,10 @@ export function MissionMap({ session, craft, showTrajectory, toggleTrajectory, o
           ctx.drawImage(target,centerX-r,centerY-r,2*r,2*r)
         }
       }
-      ctx.beginPath();ctx.arc(centerX,centerY,r,0,Math.PI*2)
-      ctx.strokeStyle=body.name==='Earth'?'#82ccfd77':body.name==='Moon'?'#c2c1c524':body.color+'44';ctx.lineWidth=1.15;ctx.stroke()
+      if(!axes){
+        ctx.beginPath();ctx.arc(centerX,centerY,r,0,Math.PI*2)
+        ctx.strokeStyle=body.name==='Earth'?'#82ccfd77':body.name==='Moon'?'#c2c1c524':body.color+'44';ctx.lineWidth=1.15;ctx.stroke()
+      }
       drawRings(true)
       label(centerX,centerY+r+27,body.name.toUpperCase(),body.color)
     }

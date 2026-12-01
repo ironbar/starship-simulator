@@ -3,7 +3,7 @@ import * as T from 'three'
 
 import { smooth } from './flight-effects'
 import { jetRadiusAt, type EngineJet, type VehicleExhaust } from './engine-plume'
-import { earthTileOrder, terrainCoverage, surfaceImagery, bodyImage, earthIndex, sceneImage, scenePixels } from './earth-image'
+import { earthTileOrder, terrainCoverage, surfaceImagery, bodyImage, earthIndex, textureIndex, sceneImage, scenePixels } from './earth-image'
 import { cloudHeights, sphereRay, type PlanetFrame } from './planet-view'
 const sun = new T.Vector3(.6,.47,.59).normalize()
 const fill = new T.Vector3(.4,.13,.8).normalize()
@@ -207,7 +207,13 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
     const skyAmount=planet.atmosphere?Math.exp(-heightAbove/13800):0
     const vf=Math.tan(T.MathUtils.degToRad(camera.fov/2))
     const hf=vf*camera.aspect
-    const image=planet.earth?scenePixels('earth'):undefined, weather=planet.earth?scenePixels('weather'):undefined
+    const distantEarth=planet.distantEarth
+    const seesEarth=planet.earthRadius>0&&-(m[8]*distantEarth.x+m[9]*distantEarth.y+m[10]*distantEarth.z)>.75
+    const earthBasis=planet.earthBasis.elements
+    const earthCos=Math.cos(planet.earthRadius)
+    const earthCenter=distantEarth.clone().multiplyScalar(seesEarth?1/Math.sin(planet.earthRadius):0)
+    const image=planet.earth||seesEarth?scenePixels('earth',imageLoaded):undefined
+    const weather=planet.earth||seesEarth?scenePixels('weather',imageLoaded):undefined
     const orbitDetail=planet.earth&&heightAbove>12000?scenePixels('orbitCloudDetail',imageLoaded):undefined
     const moonInView=planet.moonRadius>0 && -(m[8]*planet.moon.x+m[9]*planet.moon.y+m[10]*planet.moon.z)>.75
     const lunar=planet.lunarSurface||moonInView?scenePixels('moon',imageLoaded):undefined
@@ -341,6 +347,24 @@ export function createSoftwareRenderer(canvas: HTMLCanvasElement) {
         const glare=Math.pow(Math.max(0,sunAhead),800)*24
         const solarDisc=smooth(.999984,.999992,sunAhead)*255
         r+=solarDisc+glare;g+=(solarDisc+glare)*(.6+.4*daylight);bl+=(solarDisc+glare)*(.34+.63*daylight)
+        if(seesEarth&&a*distantEarth.x+b*distantEarth.y+c*distantEarth.z>earthCos){
+          const along=a*earthCenter.x+b*earthCenter.y+c*earthCenter.z
+          const px=a*along-earthCenter.x,py=b*along-earthCenter.y,pz=c*along-earthCenter.z
+          const depth=Math.sqrt(Math.max(0,1-px*px-py*py-pz*pz))
+          const nx=px-a*depth,ny=py-b*depth,nz=pz-c*depth
+          const u=longitude(earthBasis[0]*nx+earthBasis[3]*ny+earthBasis[6]*nz,earthBasis[1]*nx+earthBasis[4]*ny+earthBasis[7]*nz)
+          const v=latitude(earthBasis[2]*nx+earthBasis[5]*ny+earthBasis[8]*nz)
+          const day=smooth(-.075,.18,nx*sx+ny*sy+nz*sz)
+          const rim=day*(1-depth)**9*.62
+          const clouds=weather?smooth(51,191,weather.data[textureIndex(u,v,weather)])*.8:0
+          if(image)sample(image,u,v,sampleColor)
+          else sampleColor.set([20,66,114])
+          const brightness=(.025+.94*day)*(1-clouds)
+          const overcast=255*clouds*day
+          r=brightness*sampleColor[0]+overcast*.86+37*rim
+          g=brightness*sampleColor[1]+overcast*.91+83*rim
+          bl=brightness*sampleColor[2]+overcast*.98+150*rim
+        }
         const md=planet.moon, moonDot=a*md.x+b*md.y+c*md.z
         if(planet.moonRadius>0&&moonDot>Math.cos(planet.moonRadius)){
           const ex=-md.z/Math.max(.001,Math.hypot(md.x,md.z)),ez=md.x/Math.max(.001,Math.hypot(md.x,md.z))
